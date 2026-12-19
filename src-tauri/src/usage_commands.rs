@@ -64,11 +64,12 @@ pub async fn get_usage_heatmap(
     let kind = RangeKind::parse(&range)?;
     let date = parse_anchor(&anchor)?;
     let store = state.usage_store.clone();
+    let config = state.usage_config.load().0;
     let interval = state.window_logger.interval();
     let now = Local::now();
 
     tokio::task::spawn_blocking(move || {
-        usage::build_heatmap(&store, kind, date, interval, now)
+        usage::build_heatmap(&store, &config, kind, date, interval, now)
     })
     .await
     .map_err(|e| format!("热力图任务异常: {}", e))

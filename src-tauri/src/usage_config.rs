@@ -11,6 +11,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::usage_defaults;
+
 pub const CONFIG_FILE_NAME: &str = "usage_config.json";
 /// 保留类别：没有规则命中且进程名为空时归入
 pub const UNKNOWN_CATEGORY: &str = "未知";
@@ -23,6 +25,8 @@ pub struct UsageConfig {
     /// 类别列表，仅用于前端下拉选项，不参与匹配
     pub categories: Vec<String>,
     pub rules: Vec<UsageRule>,
+    /// 排除列表：命中后不计入时间、也不出现在任何统计里（CSV 仍照常记录）
+    pub exclude_rules: Vec<ExcludeRule>,
 }
 
 impl Default for UsageConfig {
@@ -30,6 +34,7 @@ impl Default for UsageConfig {
         Self {
             categories: vec![OTHER_CATEGORY.to_string()],
             rules: Vec::new(),
+            exclude_rules: Vec::new(),
         }
     }
 }
@@ -38,166 +43,27 @@ impl UsageConfig {
     /// 内置的初始规则模板：首次启动写入 `usage_config.json`，之后可在规则抽屉里随意增删改。
     /// 只是「文件不存在时的初始内容」，运行时不会绕过配置文件直接使用它。
     pub fn builtin() -> Self {
-        let mut rules: Vec<UsageRule> = Vec::new();
-        let mut add = |process: &str, title: &str, app: &str, category: &str| {
-            rules.push(UsageRule {
-                match_process: process.to_string(),
-                match_title_contains: title.to_string(),
-                app_name: app.to_string(),
-                category: category.to_string(),
-            });
-        };
-
-        // 开发
-        add("Code.exe", "", "Visual Studio Code", "开发");
-        add("Cursor.exe", "", "Cursor", "开发");
-        add("Trae.exe", "", "Trae", "开发");
-        add("idea64.exe", "", "IntelliJ IDEA", "开发");
-        add("pycharm64.exe", "", "PyCharm", "开发");
-        add("webstorm64.exe", "", "WebStorm", "开发");
-        add("goland64.exe", "", "GoLand", "开发");
-        add("rider64.exe", "", "Rider", "开发");
-        add("studio64.exe", "", "Android Studio", "开发");
-        add("devenv.exe", "", "Visual Studio", "开发");
-        add("WindowsTerminal.exe", "", "Windows Terminal", "开发");
-        add("pwsh.exe", "", "PowerShell", "开发");
-        add("powershell.exe", "", "Windows PowerShell", "开发");
-        add("cmd.exe", "", "命令提示符", "开发");
-        add("git-bash.exe", "", "Git Bash", "开发");
-        add("sublime_text.exe", "", "Sublime Text", "开发");
-        add("notepad++.exe", "", "Notepad++", "开发");
-        add("HBuilderX.exe", "", "HBuilderX", "开发");
-        add("WeChatDevTools.exe", "", "微信开发者工具", "开发");
-        add("Postman.exe", "", "Postman", "开发");
-        add("Apifox.exe", "", "Apifox", "开发");
-        add("dbeaver.exe", "", "DBeaver", "开发");
-        add("navicat.exe", "", "Navicat", "开发");
-        add("Docker Desktop.exe", "", "Docker Desktop", "开发");
-
-        // 浏览器
-        add("chrome.exe", "", "Google Chrome", "浏览器");
-        add("msedge.exe", "", "Microsoft Edge", "浏览器");
-        add("firefox.exe", "", "Firefox", "浏览器");
-        add("360se.exe", "", "360 安全浏览器", "浏览器");
-        add("360chrome.exe", "", "360 极速浏览器", "浏览器");
-        add("QQBrowser.exe", "", "QQ 浏览器", "浏览器");
-        add("SogouExplorer.exe", "", "搜狗浏览器", "浏览器");
-        add("opera.exe", "", "Opera", "浏览器");
-        add("brave.exe", "", "Brave", "浏览器");
-
-        // 沟通
-        add("WeChat.exe", "", "微信", "沟通");
-        add("Weixin.exe", "", "微信", "沟通");
-        add("QQ.exe", "", "QQ", "沟通");
-        add("TIM.exe", "", "TIM", "沟通");
-        add("DingTalk.exe", "", "钉钉", "沟通");
-        add("Feishu.exe", "", "飞书", "沟通");
-        add("Lark.exe", "", "飞书", "沟通");
-        add("WXWork.exe", "", "企业微信", "沟通");
-        add("WeCom.exe", "", "企业微信", "沟通");
-        add("Telegram.exe", "", "Telegram", "沟通");
-        add("Discord.exe", "", "Discord", "沟通");
-        add("Slack.exe", "", "Slack", "沟通");
-        add("ms-teams.exe", "", "Microsoft Teams", "沟通");
-        add("Teams.exe", "", "Microsoft Teams", "沟通");
-        add("Zoom.exe", "", "Zoom", "沟通");
-
-        // 文档办公
-        add("WINWORD.EXE", "", "Word", "文档办公");
-        add("EXCEL.EXE", "", "Excel", "文档办公");
-        add("POWERPNT.EXE", "", "PowerPoint", "文档办公");
-        add("OUTLOOK.EXE", "", "Outlook", "文档办公");
-        add("ONENOTE.EXE", "", "OneNote", "文档办公");
-        add("wps.exe", "", "WPS 文字", "文档办公");
-        add("et.exe", "", "WPS 表格", "文档办公");
-        add("wpp.exe", "", "WPS 演示", "文档办公");
-        add("wpspdf.exe", "", "WPS PDF", "文档办公");
-        add("Acrobat.exe", "", "Adobe Acrobat", "文档办公");
-        add("AcroRd32.exe", "", "Adobe Reader", "文档办公");
-        add("Notion.exe", "", "Notion", "文档办公");
-        add("Obsidian.exe", "", "Obsidian", "文档办公");
-        add("Typora.exe", "", "Typora", "文档办公");
-        add("XMind.exe", "", "XMind", "文档办公");
-        add("YoudaoNote.exe", "", "有道云笔记", "文档办公");
-
-        // 设计创作
-        add("Photoshop.exe", "", "Adobe Photoshop", "设计创作");
-        add("Illustrator.exe", "", "Adobe Illustrator", "设计创作");
-        add("AfterFX.exe", "", "Adobe After Effects", "设计创作");
-        add("Premiere Pro.exe", "", "Adobe Premiere Pro", "设计创作");
-        add("Figma.exe", "", "Figma", "设计创作");
-        add("blender.exe", "", "Blender", "设计创作");
-        add("acad.exe", "", "AutoCAD", "设计创作");
-        add("sai.exe", "", "PaintTool SAI", "设计创作");
-        add("krita.exe", "", "Krita", "设计创作");
-        add("JianyingPro.exe", "", "剪映专业版", "设计创作");
-        add("mspaint.exe", "", "画图", "设计创作");
-
-        // 影音娱乐
-        add("cloudmusic.exe", "", "网易云音乐", "影音娱乐");
-        add("QQMusic.exe", "", "QQ 音乐", "影音娱乐");
-        add("KuGou.exe", "", "酷狗音乐", "影音娱乐");
-        add("Spotify.exe", "", "Spotify", "影音娱乐");
-        add("PotPlayerMini64.exe", "", "PotPlayer", "影音娱乐");
-        add("PotPlayerMini.exe", "", "PotPlayer", "影音娱乐");
-        add("vlc.exe", "", "VLC", "影音娱乐");
-        add("Douyin.exe", "", "抖音", "影音娱乐");
-
-        // 游戏
-        add("Steam.exe", "", "Steam", "游戏");
-        add("EpicGamesLauncher.exe", "", "Epic Games", "游戏");
-        add("WeGame.exe", "", "WeGame", "游戏");
-        add("Battle.net.exe", "", "Battle.net", "游戏");
-        add("EAapp.exe", "", "EA App", "游戏");
-        add("upc.exe", "", "Ubisoft Connect", "游戏");
-        add("GenshinImpact.exe", "", "原神", "游戏");
-        add("YuanShen.exe", "", "原神", "游戏");
-        add("StarRail.exe", "", "崩坏：星穹铁道", "游戏");
-        add("ZenlessZoneZero.exe", "", "绝区零", "游戏");
-        add("LeagueClient.exe", "", "英雄联盟", "游戏");
-        add("League of Legends.exe", "", "英雄联盟", "游戏");
-        add("cs2.exe", "", "Counter-Strike 2", "游戏");
-        add("dota2.exe", "", "Dota 2", "游戏");
-        add("VALORANT-Win64-Shipping.exe", "", "无畏契约", "游戏");
-        add("GTA5.exe", "", "GTA V", "游戏");
-        add("Cyberpunk2077.exe", "", "赛博朋克 2077", "游戏");
-        add("b1-Win64-Shipping.exe", "", "黑神话：悟空", "游戏");
-
-        // 系统工具
-        add("explorer.exe", "", "文件资源管理器", "系统工具");
-        add("notepad.exe", "", "记事本", "系统工具");
-        add("CalculatorApp.exe", "", "计算器", "系统工具");
-        add("Taskmgr.exe", "", "任务管理器", "系统工具");
-        add("SystemSettings.exe", "", "设置", "系统工具");
-        add("Everything.exe", "", "Everything", "系统工具");
-        add("Bandizip.exe", "", "Bandizip", "系统工具");
-        add("7zFM.exe", "", "7-Zip", "系统工具");
-        add("WinRAR.exe", "", "WinRAR", "系统工具");
-        add("Snipaste.exe", "", "Snipaste", "系统工具");
-        add("PowerToys.exe", "", "PowerToys", "系统工具");
-        add("regedit.exe", "", "注册表编辑器", "系统工具");
-
-        // 标题兜底：进程名拿不到或不在上面列表里的游戏，按窗口标题归类
-        add("", "原神", "原神", "游戏");
-        add("", "崩坏：星穹铁道", "崩坏：星穹铁道", "游戏");
-        add("", "绝区零", "绝区零", "游戏");
-        add("", "英雄联盟", "英雄联盟", "游戏");
-        add("", "黑神话：悟空", "黑神话：悟空", "游戏");
-        add("", "无畏契约", "无畏契约", "游戏");
-
         Self {
-            categories: vec![
-                "开发".into(),
-                "浏览器".into(),
-                "沟通".into(),
-                "文档办公".into(),
-                "设计创作".into(),
-                "影音娱乐".into(),
-                "游戏".into(),
-                "系统工具".into(),
-                OTHER_CATEGORY.into(),
-            ],
-            rules,
+            categories: usage_defaults::DEFAULT_CATEGORIES
+                .iter()
+                .map(|c| c.to_string())
+                .collect(),
+            rules: usage_defaults::DEFAULT_RULES
+                .iter()
+                .map(|&(process, title, app, category)| UsageRule {
+                    match_process: process.to_string(),
+                    match_title_contains: title.to_string(),
+                    app_name: app.to_string(),
+                    category: category.to_string(),
+                })
+                .collect(),
+            exclude_rules: usage_defaults::DEFAULT_EXCLUDE_RULES
+                .iter()
+                .map(|&(process, title)| ExcludeRule {
+                    match_process: process.to_string(),
+                    match_title_contains: title.to_string(),
+                })
+                .collect(),
         }
     }
 }
@@ -213,6 +79,15 @@ pub struct UsageRule {
     pub category: String,
 }
 
+/// 排除项：匹配条件与 `UsageRule` 相同（进程名精确、标题子串，两者都填为「与」），
+/// 命中后该行不计入时长、不出现在排行/类别/时间线/热力图/截图匹配里。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct ExcludeRule {
+    pub match_process: String,
+    pub match_title_contains: String,
+}
+
 /// 一条记录映射后的结果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
@@ -224,26 +99,42 @@ pub fn config_path(app_dir: &Path) -> PathBuf {
     app_dir.join(CONFIG_FILE_NAME)
 }
 
+/// 单个匹配条件判定：两个条件都非空时为「与」关系；都为空时恒不命中。
+fn conditions_match(rule_process: &str, rule_title: &str, proc_lc: &str, title_lc: &str) -> bool {
+    let p = rule_process.trim().to_lowercase();
+    let t = rule_title.trim().to_lowercase();
+    if p.is_empty() && t.is_empty() {
+        return false;
+    }
+    if !p.is_empty() && p != proc_lc {
+        return false;
+    }
+    if !t.is_empty() && !title_lc.contains(&t) {
+        return false;
+    }
+    true
+}
+
 /// 按规则匹配：按数组顺序，第一条命中的生效。
 /// 两个条件都非空时为「与」关系；都为空则忽略该规则。
 pub fn match_rule<'a>(config: &'a UsageConfig, process: &str, title: &str) -> Option<&'a UsageRule> {
     let proc_lc = process.trim().to_lowercase();
     let title_lc = title.to_lowercase();
 
-    config.rules.iter().find(|rule| {
-        let p = rule.match_process.trim().to_lowercase();
-        let t = rule.match_title_contains.trim().to_lowercase();
-        if p.is_empty() && t.is_empty() {
-            return false;
-        }
-        if !p.is_empty() && p != proc_lc {
-            return false;
-        }
-        if !t.is_empty() && !title_lc.contains(&t) {
-            return false;
-        }
-        true
-    })
+    config
+        .rules
+        .iter()
+        .find(|rule| conditions_match(&rule.match_process, &rule.match_title_contains, &proc_lc, &title_lc))
+}
+
+/// 是否命中排除列表（任一排除项满足条件即排除）。
+pub fn is_excluded(config: &UsageConfig, process: &str, title: &str) -> bool {
+    let proc_lc = process.trim().to_lowercase();
+    let title_lc = title.to_lowercase();
+    config
+        .exclude_rules
+        .iter()
+        .any(|rule| conditions_match(&rule.match_process, &rule.match_title_contains, &proc_lc, &title_lc))
 }
 
 /// 把一行的进程名 + 窗口标题解析成应用名与类别。
@@ -312,7 +203,27 @@ fn normalize(mut config: UsageConfig) -> Result<UsageConfig, String> {
         rules.push(rule);
     }
 
-    Ok(UsageConfig { categories, rules })
+    let mut exclude_rules: Vec<ExcludeRule> = Vec::new();
+    for mut rule in config.exclude_rules.drain(..) {
+        rule.match_process = rule.match_process.trim().to_string();
+        rule.match_title_contains = rule.match_title_contains.trim().to_string();
+        if rule.match_process.is_empty() && rule.match_title_contains.is_empty() {
+            continue; // 两个匹配条件都为空的排除项忽略
+        }
+        let duplicate = exclude_rules.iter().any(|e| {
+            e.match_process.eq_ignore_ascii_case(&rule.match_process)
+                && e.match_title_contains.to_lowercase() == rule.match_title_contains.to_lowercase()
+        });
+        if !duplicate {
+            exclude_rules.push(rule);
+        }
+    }
+
+    Ok(UsageConfig {
+        categories,
+        rules,
+        exclude_rules,
+    })
 }
 
 struct Cached {
@@ -421,6 +332,7 @@ mod tests {
         UsageConfig {
             categories: vec!["开发".into(), "沟通".into(), "其他".into()],
             rules,
+            exclude_rules: Vec::new(),
         }
     }
 
@@ -553,6 +465,7 @@ mod tests {
         let custom = UsageConfig {
             categories: vec!["开发".into(), OTHER_CATEGORY.into()],
             rules: vec![rule("a.exe", "", "App", "开发")],
+            exclude_rules: Vec::new(),
         };
         store.save(&custom).unwrap();
         let (loaded, err) = store.load();
@@ -560,5 +473,44 @@ mod tests {
         assert_eq!(loaded, custom);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exclude_rules_match_like_rules_and_ignore_empty() {
+        let mut c = cfg(vec![]);
+        c.exclude_rules = vec![
+            ExcludeRule { match_process: "LockApp.exe".into(), match_title_contains: "".into() },
+            ExcludeRule { match_process: "".into(), match_title_contains: "广告".into() },
+            ExcludeRule { match_process: "chrome.exe".into(), match_title_contains: "工作台".into() },
+            ExcludeRule { match_process: "  ".into(), match_title_contains: " ".into() },
+        ];
+        // 进程名精确、不区分大小写
+        assert!(is_excluded(&c, "lockapp.exe", "任何标题"));
+        assert!(is_excluded(&c, "LockApp.exe", ""));
+        // 仅标题子串
+        assert!(is_excluded(&c, "unknown.exe", "这是一个广告窗口"));
+        // 两个条件为「与」
+        assert!(is_excluded(&c, "chrome.exe", "我的工作台 - Chrome"));
+        assert!(!is_excluded(&c, "chrome.exe", "其他页面"));
+        assert!(!is_excluded(&c, "Code.exe", "main.rs"));
+        // 空条件项不生效
+        let n = normalize(c).unwrap();
+        assert_eq!(n.exclude_rules.len(), 3);
+        assert!(!is_excluded(&n, "", "随便什么"));
+    }
+
+    #[test]
+    fn exclude_field_missing_defaults_to_empty_and_builtin_has_defaults() {
+        // 旧配置文件缺 exclude_rules 字段：视为空列表，不排除任何程序
+        let old: UsageConfig = serde_json::from_str(r#"{"categories":["其他"],"rules":[]}"#).unwrap();
+        assert!(old.exclude_rules.is_empty());
+
+        // 内置模板默认排除 LockApp.exe 与 explorer.exe
+        let b = UsageConfig::builtin();
+        assert!(is_excluded(&b, "LockApp.exe", "Windows 默认锁屏界面"));
+        assert!(is_excluded(&b, "EXPLORER.EXE", "Program Manager"));
+        assert!(!is_excluded(&b, "Code.exe", "main.rs"));
+        // 内置配置规范化后保持原样（排除项已去空白、去重）
+        assert_eq!(normalize(b.clone()).unwrap(), b);
     }
 }

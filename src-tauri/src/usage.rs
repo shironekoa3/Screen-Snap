@@ -433,8 +433,6 @@ pub fn summarize(
         if samples.is_empty() {
             continue;
         }
-        days += 1;
-        row_count += samples.len() as u64;
         let durations = compute_durations(
             &samples,
             interval_secs,
@@ -442,12 +440,18 @@ pub fn summarize(
         );
 
         let mut day_ms: u64 = 0;
+        let mut day_rows: u64 = 0;
         for (sample, ms) in samples.iter().zip(durations.iter().copied()) {
             if ms == 0 {
                 continue;
             }
+            // 排除列表命中的行：不计入时长，也不进入任何统计
+            if usage_config::is_excluded(config, &sample.process, &sample.title) {
+                continue;
+            }
             day_ms += ms;
             total_ms += ms;
+            day_rows += 1;
 
             let resolved = usage_config::resolve(config, &sample.process, &sample.title);
             if resolved.category == UNKNOWN_CATEGORY {
@@ -466,6 +470,12 @@ pub fn summarize(
             entry.category = resolved.category;
             entry.ms += ms;
         }
+        // 全天都是被排除的行（或没有有效时长）时，不算作有记录的一天
+        if day_ms == 0 {
+            continue;
+        }
+        days += 1;
+        row_count += day_rows;
         by_day.push(DayUsage {
             date: date.clone(),
             seconds: day_ms as f64 / 1000.0,
@@ -528,7 +538,8 @@ pub fn summarize(
 
 // ── 当日时间线 ────────────────────────────────────────────────
 
-/// 相邻且映射到同一应用（同进程、同类别）的行合并成一段。
+/// 相邻且映射到同一应用（同应用名、同类别）的行合并成一段。
+/// 不要求进程相同：例如游戏客户端与对局进程都归到「英雄联盟」时，时间线保持连续。
 pub fn build_timeline(
     store: &UsageStore,
     config: &UsageConfig,
@@ -556,12 +567,14 @@ pub fn build_timeline(
         if ms == 0 {
             continue;
         }
+        if usage_config::is_excluded(config, &sample.process, &sample.title) {
+            continue;
+        }
         let end_ms = ((sample.time_ms as u64 + ms).min(MS_PER_DAY)) as u32;
         let resolved = usage_config::resolve(config, &sample.process, &sample.title);
 
         if let Some(last) = segments.last_mut() {
             if last.app == resolved.app
-                && last.process == sample.process
                 && last.category == resolved.category
                 && last.end_ms == sample.time_ms
             {
@@ -590,6 +603,7 @@ pub fn build_timeline(
 /// 返回 7 行（周一=0）× 24 列，单位为秒。
 pub fn build_heatmap(
     store: &UsageStore,
+    config: &UsageConfig,
     kind: RangeKind,
     anchor: NaiveDate,
     interval_secs: u64,
@@ -615,6 +629,9 @@ pub fn build_heatmap(
         );
         for (sample, ms) in samples.iter().zip(durations.iter().copied()) {
             if ms == 0 {
+                continue;
+            }
+            if usage_config::is_excluded(config, &sample.process, &sample.title) {
                 continue;
             }
             let hour = ((sample.time_ms / 3_600_000) as usize).min(23);
@@ -688,6 +705,10 @@ pub fn collect_shots(
             let (process, title) = matched
                 .map(|s| (s.process.clone(), s.title.clone()))
                 .unwrap_or_default();
+            // 匹配到被排除的窗口时，这张截图也不进入统计
+            if matched.is_some() && usage_config::is_excluded(config, &process, &title) {
+                continue;
+            }
             let resolved = usage_config::resolve(config, &process, &title);
             if let Some(filter) = app_filter {
                 if !filter.is_empty() && resolved.app != filter {
@@ -714,7 +735,7 @@ pub fn collect_shots(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage_config::UsageRule;
+    use crate::usage_config::{ExcludeRule, UsageRule};
 
     fn s(time: &str, process: &str, title: &str) -> Sample {
         Sample {
@@ -838,6 +859,7 @@ broken line\n\
                     category: "开发".into(),
                 },
             ],
+            exclude_rules: Vec::new(),
         };
         let store = UsageStore::new(dir.clone());
         let anchor = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
@@ -854,6 +876,107 @@ broken line\n\
         assert_eq!(github.seconds, 10.0);
         assert!((sum.unknown_secs - 5.0).abs() < 0.001);
         assert_eq!(sum.by_category.iter().find(|c| c.category == "开发").unwrap().seconds, 20.0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timeline_merges_same_app_across_processes() {
+        let dir = std::env::temp_dir().join(format!("ss-usage-timeline-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let csv = "\u{feff}time,pid,process,exe_path,window_title\n\
+09:00:00.000,,LeagueClient.exe,,League of Legends\n\
+09:00:05.000,,LeagueClient.exe,,League of Legends\n\
+09:00:10.000,,League of Legends.exe,,League of Legends (TM) Client\n\
+09:00:15.000,,League of Legends.exe,,League of Legends (TM) Client\n\
+09:00:20.000,,chrome.exe,,Bing\n\
+09:00:25.000,,chrome.exe,,Bing\n";
+        fs::write(dir.join("2026-12-19.csv"), csv).unwrap();
+
+        let rule = |proc: &str, app: &str, cat: &str| UsageRule {
+            match_process: proc.into(),
+            match_title_contains: "".into(),
+            app_name: app.into(),
+            category: cat.into(),
+        };
+        let config = UsageConfig {
+            categories: vec!["游戏".into(), "浏览器".into(), "其他".into()],
+            rules: vec![
+                rule("LeagueClient.exe", "英雄联盟", "游戏"),
+                rule("League of Legends.exe", "英雄联盟", "游戏"),
+                rule("chrome.exe", "Google Chrome", "浏览器"),
+            ],
+            exclude_rules: Vec::new(),
+        };
+        let store = UsageStore::new(dir.clone());
+        let segs = build_timeline(&store, &config, "2026-12-19", 5, Local::now());
+
+        // 客户端与对局进程不同，但同属「英雄联盟」，应合并成一段
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].app, "英雄联盟");
+        assert_eq!(segs[0].start_ms, parse_time_ms("09:00:00.000").unwrap());
+        assert_eq!(segs[0].end_ms, parse_time_ms("09:00:20.000").unwrap());
+        assert_eq!(segs[0].title, "League of Legends (TM) Client");
+        assert_eq!(segs[1].app, "Google Chrome");
+        assert_eq!(segs[1].start_ms, parse_time_ms("09:00:20.000").unwrap());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excluded_samples_skipped_in_summary_timeline_heatmap() {
+        let dir = std::env::temp_dir().join(format!("ss-usage-exclude-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let csv = "\u{feff}time,pid,process,exe_path,window_title\n\
+09:00:00.000,,explorer.exe,,Program Manager\n\
+09:00:05.000,,explorer.exe,,Program Manager\n\
+09:00:10.000,,Code.exe,,main.rs - VS Code\n\
+09:00:15.000,,Code.exe,,main.rs - VS Code\n";
+        fs::write(dir.join("2026-12-19.csv"), csv).unwrap();
+
+        let config = UsageConfig {
+            categories: vec!["开发".into(), "系统工具".into(), "其他".into()],
+            rules: vec![
+                UsageRule {
+                    match_process: "Code.exe".into(),
+                    match_title_contains: "".into(),
+                    app_name: "VS Code".into(),
+                    category: "开发".into(),
+                },
+                UsageRule {
+                    match_process: "explorer.exe".into(),
+                    match_title_contains: "".into(),
+                    app_name: "文件资源管理器".into(),
+                    category: "系统工具".into(),
+                },
+            ],
+            exclude_rules: vec![ExcludeRule {
+                match_process: "explorer.exe".into(),
+                match_title_contains: "".into(),
+            }],
+        };
+        let store = UsageStore::new(dir.clone());
+        let anchor = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let now = Local::now();
+
+        let sum = summarize(&store, &config, RangeKind::Day, anchor, 5, now, &dir);
+        assert!((sum.total_secs - 10.0).abs() < 0.001, "只统计未被排除的 10 秒");
+        assert_eq!(sum.row_count, 2);
+        assert_eq!(sum.by_app.len(), 1);
+        assert_eq!(sum.by_app[0].app, "VS Code");
+        assert!(sum.by_category.iter().all(|c| c.category != "系统工具"));
+
+        let segs = build_timeline(&store, &config, "2026-12-19", 5, now);
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].app, "VS Code");
+        assert_eq!(segs[0].start_ms, parse_time_ms("09:00:10.000").unwrap());
+        assert_eq!(segs[0].end_ms, parse_time_ms("09:00:20.000").unwrap());
+
+        let grid = build_heatmap(&store, &config, RangeKind::Day, anchor, 5, now);
+        let wd = anchor.weekday().num_days_from_monday() as usize;
+        assert!((grid[wd][9] - 10.0).abs() < 0.001);
 
         let _ = fs::remove_dir_all(&dir);
     }

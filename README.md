@@ -36,7 +36,7 @@
 - **按天 CSV 日志**：`window_logs/YYYY-MM-DD.csv`，每次采样一行，UTF-8 带 BOM，可直接用 Excel 打开
 - **独立记录间隔**：设置页可配置（1 秒 ~ 1 分钟），记录随「开始定时截图」启停
 - **统计页面**：日 / 周 / 月切换，记录总时长、日均、截图数量、应用排行、类别占比、当日时间线、每日趋势、活跃热力图
-- **规则配置**：应用名与类别全部由 `usage_config.json` 定义，首次启动预置一批常用应用的内置规则（开发 / 浏览器 / 沟通 / 办公 / 设计 / 影音 / 游戏 / 系统工具），页面内可增删改规则与类别，也可一键恢复默认规则
+- **规则配置**：应用名与类别全部由 `usage_config.json` 定义，首次启动预置一批常用应用的内置规则（开发 / 浏览器 / 沟通 / 办公 / 设计 / 影音 / 游戏 / 系统工具），页面内可增删改规则与类别，也可一键恢复默认规则；另有排除列表（`exclude_rules`），命中后不计入时间也不进入统计，默认排除 `LockApp.exe` 与 `explorer.exe`
 - **截图联动**：时间线色块与打点可打开共享灯箱查看当时截图与 OCR，应用排行展开可看该应用的相关截图
 
 ### 系统集成
@@ -154,7 +154,8 @@ npm run tauri build
 
 - `window_logs/YYYY-MM-DD.csv` 列为 `time,pid,process,exe_path,window_title`；每次采样一行，`time` 为 `HH:MM:SS.mmm`（本地时间）
 - 统计时每行时长 = `min(下一行时间 − 本行时间, 采样间隔 × 2)`，最后一行封顶为采样间隔 / 到 24:00 / 到当前时间；跨过睡眠、停止截屏的空白不会计入
-- `usage_config.json` 定义 `categories`（类别列表）与 `rules`（按顺序匹配、首条命中）：`match_process` 进程名精确匹配（不区分大小写）、`match_title_contains` 标题子串匹配；两者都填时为「与」关系；没有规则命中时有进程名显示进程名、类别「其他」，无进程名则「未知」。文件不存在时会写入内置的常用应用规则（119 条，含少量游戏标题兜底），之后完全以文件为准；规则抽屉里「恢复默认规则」可随时重新填入
+- `usage_config.json` 定义 `categories`（类别列表）与 `rules`（按顺序匹配、首条命中）：`match_process` 进程名精确匹配（不区分大小写）、`match_title_contains` 标题子串匹配；两者都填时为「与」关系；没有规则命中时有进程名显示进程名、类别「其他」，无进程名则「未知」。文件不存在时会写入内置的常用应用规则（119 条，含少量游戏标题兜底）和默认排除项（`LockApp.exe`、`explorer.exe`），之后完全以文件为准；规则弹窗里「恢复默认规则」可随时重新填入
+- `exclude_rules` 为排除列表，匹配语义与 `rules` 相同（`match_process` / `match_title_contains`，两者都填为「与」）；命中的行 CSV 仍照常记录，但统计时不计入时长，也不出现在排行、类别占比、时间线、热力图与截图匹配中；旧配置缺该字段时视为空列表
 - 具体口径见 `doc/usage-stats-design.md`
 
 ### 数据库
@@ -187,7 +188,7 @@ screen-snapshot/
 │  ├─ components/
 │  │  ├─ Sidebar.vue           侧栏导航
 │  │  ├─ ScreenshotLightbox.vue 共享灯箱（历史截图与使用统计共用，可选窗口信息）
-│  │  └─ usage/                使用统计子组件（工具栏、卡片、排行、环形图、时间线、趋势、热力图、规则抽屉）
+│  │  └─ usage/                使用统计子组件（工具栏、卡片、排行、环形图、时间线、趋势、热力图、规则弹窗）
 │  ├─ stores/                  Pinia：capture / settings / search / usage
 │  ├─ types/usage.ts           使用统计类型
 │  ├─ utils/format.ts          时长/时间格式化与类别配色
@@ -202,6 +203,7 @@ screen-snapshot/
    ├─ src/foreground.rs        前台窗口采样（Win32 + Toolhelp32 降级）
    ├─ src/window_log.rs        窗口采样计时器 + 按天 CSV 写入
    ├─ src/usage_config.rs      usage_config.json 读写、缓存与规则匹配
+   ├─ src/usage_defaults.rs    使用统计的内置默认数据（默认类别、默认规则、默认排除项）
    ├─ src/usage.rs             CSV 解析、时长归属、汇总/时间线/热力图/截图匹配
    ├─ src/usage_commands.rs    使用统计 Tauri 命令
    ├─ icons/                   安装包与托盘图标（改图标从这里换）

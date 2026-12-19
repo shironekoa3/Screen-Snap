@@ -63,9 +63,16 @@ export interface UsageRule {
   category: string;
 }
 
+/** 排除项：命中后不计入时长、也不进入任何统计（匹配语义同 UsageRule） */
+export interface ExcludeRule {
+  match_process: string;
+  match_title_contains: string;
+}
+
 export interface UsageConfig {
   categories: string[];
   rules: UsageRule[];
+  exclude_rules: ExcludeRule[];
 }
 
 export interface UsageStatus {

@@ -7,6 +7,7 @@ mod screenshot;
 mod usage;
 mod usage_commands;
 mod usage_config;
+mod usage_defaults;
 mod window_log;
 
 use base64::Engine;
