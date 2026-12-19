@@ -29,4 +29,6 @@ Thumbs.db
 src-tauri/screenshots/
 src-tauri/ocr.db
 src-tauri/settings.json
+src-tauri/usage_config.json
+src-tauri/window_logs/
 startup-error.log

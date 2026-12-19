@@ -1,0 +1,1889 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Screen Snap - 使用统计（界面原型）</title>
+<style>
+  :root {
+    --primary: #28559c;
+    --primary-500: #3b6aaf;
+    --primary-50: #eff4fb;
+    --primary-100: #dce7f5;
+    --slate-50: #f8fafc;
+    --slate-100: #f1f5f9;
+    --slate-200: #e2e8f0;
+    --slate-300: #cbd5e1;
+    --slate-400: #94a3b8;
+    --slate-500: #64748b;
+    --slate-600: #475569;
+    --slate-700: #334155;
+    --slate-800: #1e293b;
+    --slate-900: #0f172a;
+    --slate-950: #020617;
+    --emerald-500: #10b981;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--slate-50);
+    color: var(--slate-800);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+  }
+  /* 滚动条：标准属性 + WebKit 伪元素双写。
+     新版 Chromium（121+）/ Firefox 优先用 scrollbar-color，避免深色系统主题下
+     原生 Fluent 滚动条直接画成黑色，盖掉 WebKit 样式 */
+  html { scrollbar-color: #94a3b8 transparent; scrollbar-width: thin; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+  /* ── 标题栏 ── */
+  .titlebar {
+    height: 36px; flex-shrink: 0; background: var(--slate-900); color: #fff;
+    display: flex; align-items: center; justify-content: space-between;
+    user-select: none;
+  }
+  .titlebar .brand { display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 12px; font-weight: 500; }
+  .titlebar .logo {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: linear-gradient(135deg, #3b6aaf, #28559c);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; color: #fff;
+  }
+  .win-btns { display: flex; height: 100%; }
+  .win-btns span {
+    width: 40px; display: flex; align-items: center; justify-content: center;
+    color: var(--slate-400); font-size: 12px; transition: background .15s, color .15s; cursor: default;
+  }
+  .win-btns span:hover { background: var(--slate-700); color: #fff; }
+  .win-btns span.close:hover { background: #ef4444; }
+
+  /* ── 布局 ── */
+  .app { flex: 1; display: flex; min-height: 0; }
+
+  /* ── 侧栏 ── */
+  .sidebar {
+    width: 240px; flex-shrink: 0; background: var(--slate-900);
+    display: flex; flex-direction: column; user-select: none;
+    overflow-y: auto;
+  }
+  .sb-brand { padding: 16px 20px 20px; display: flex; align-items: center; gap: 12px; }
+  .sb-brand .logo {
+    width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0;
+    background: linear-gradient(135deg, #3b6aaf, #28559c);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 20px rgba(59, 106, 175, .28);
+    font-weight: 700; color: #fff; font-size: 15px;
+  }
+  .sb-brand h1 { margin: 0; color: #fff; font-size: 13px; font-weight: 600; line-height: 1.3; }
+  .sb-brand p { margin: 2px 0 0; color: var(--slate-400); font-size: 11px; }
+  .sb-nav { flex: 1; padding: 8px 12px; border-top: 1px solid rgba(51, 65, 85, .6); display: flex; flex-direction: column; }
+  .sb-item {
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 4px;
+    border-radius: 8px; color: var(--slate-400); font-size: 13px; font-weight: 500;
+    cursor: pointer; transition: all .15s; text-decoration: none;
+  }
+  .sb-item svg { width: 20px; height: 20px; flex-shrink: 0; }
+  .sb-item:hover { color: #e2e8f0; background: var(--slate-800); }
+  .sb-item.active { background: rgba(59, 106, 175, .15); color: #5f88c4; }
+  .sb-item.settings { margin-top: auto; }
+  .sb-status { padding: 14px 16px; border-top: 1px solid rgba(51, 65, 85, .6); display: flex; align-items: center; gap: 10px; }
+  .dot-wrap { position: relative; width: 10px; height: 10px; }
+  .dot { position: absolute; inset: 0; border-radius: 50%; background: #34d399; }
+  .dot-ping { position: absolute; inset: 0; border-radius: 50%; background: #34d399; opacity: .7; animation: ping 1.6s cubic-bezier(0, 0, .2, 1) infinite; }
+  @keyframes ping { 75%, 100% { transform: scale(2.2); opacity: 0; } }
+  .sb-status span.txt { color: var(--slate-400); font-size: 11px; font-weight: 500; }
+
+  /* ── 主区域 ── */
+  .main { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+  .page { padding: 24px 32px 40px; max-width: 1280px; margin: 0 auto; }
+
+  .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  .page-head h2 { margin: 0; font-size: 22px; font-weight: 700; color: var(--slate-800); letter-spacing: -.01em; }
+  .page-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--slate-500); }
+  .head-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 12px; border-radius: 8px; border: 1px solid var(--slate-200);
+    background: #fff; color: var(--slate-600); font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: all .15s; font-family: inherit;
+  }
+  .btn:hover { color: var(--slate-800); background: var(--slate-100); }
+  .btn svg { width: 15px; height: 15px; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.primary:hover { background: #204680; }
+
+  /* ── 工具栏 ── */
+  .toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .toolbar-left { display: flex; align-items: center; gap: 12px; }
+  .seg { display: inline-flex; background: var(--slate-100); padding: 3px; border-radius: 9px; gap: 2px; }
+  .seg button {
+    border: none; background: transparent; padding: 6px 16px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 500; color: var(--slate-500); cursor: pointer;
+    transition: all .15s; font-family: inherit;
+  }
+  .seg button:hover { color: var(--slate-700); }
+  .seg button.active { background: #fff; color: var(--primary); box-shadow: 0 1px 2px rgba(15, 23, 42, .08); font-weight: 600; }
+  .date-nav { display: inline-flex; align-items: center; gap: 2px; background: #fff; border: 1px solid var(--slate-200); border-radius: 9px; padding: 2px; }
+  .date-nav button {
+    width: 28px; height: 28px; border: none; background: transparent; border-radius: 7px;
+    color: var(--slate-500); cursor: pointer; display: flex; align-items: center; justify-content: center;
+    transition: all .15s;
+  }
+  .date-nav button:hover { background: var(--slate-100); color: var(--slate-800); }
+  .date-nav .label { padding: 0 10px; font-size: 12.5px; font-weight: 600; color: var(--slate-700); min-width: 168px; text-align: center; }
+  .date-nav .today { font-size: 11.5px; font-weight: 500; color: var(--primary); padding: 0 8px; width: auto; }
+  .rec-info { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--slate-500); }
+  .rec-info .pill {
+    display: inline-flex; align-items: center; gap: 6px; background: #ecfdf5; color: #047857;
+    border: 1px solid #a7f3d0; padding: 4px 9px; border-radius: 999px; font-weight: 500;
+  }
+  .rec-info .pill i { width: 6px; height: 6px; border-radius: 50%; background: #10b981; display: inline-block; }
+
+  /* ── 卡片通用 ── */
+  .card {
+    background: #fff; border: 1px solid var(--slate-200); border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  }
+  .card-pad { padding: 18px 20px; }
+  .card-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .card-title h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--slate-700); }
+  .card-title .sub { font-size: 11.5px; color: var(--slate-400); font-weight: 400; }
+
+  /* ── 概览卡片 ── */
+  .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+  .stat { padding: 16px 18px; position: relative; overflow: hidden; }
+  .stat .k { font-size: 11.5px; color: var(--slate-500); display: flex; align-items: center; gap: 6px; }
+  .stat .k svg { width: 14px; height: 14px; color: var(--slate-400); }
+  .stat .v { font-size: 22px; font-weight: 700; color: var(--slate-800); margin-top: 8px; letter-spacing: -.02em; line-height: 1.15; }
+  .stat .v small { font-size: 12px; font-weight: 500; color: var(--slate-400); margin-left: 3px; letter-spacing: 0; }
+  .stat .d { font-size: 11.5px; color: var(--slate-400); margin-top: 6px; display: flex; align-items: center; gap: 5px; }
+  .stat .d b { color: var(--primary); font-weight: 600; }
+  .stat .accent { position: absolute; right: -14px; top: -14px; width: 64px; height: 64px; border-radius: 50%; background: var(--primary-50); opacity: .8; }
+
+  /* ── 两列 ── */
+  .cols { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); gap: 12px; margin-bottom: 14px; align-items: stretch; }
+
+  /* ── 应用排行 ── */
+  #rankList {
+    max-height: 376px; overflow-y: auto; overflow-x: hidden;
+    padding-right: 6px; margin-right: -6px;
+    scrollbar-gutter: stable;
+    scrollbar-color: #94a3b8 #f1f5f9;
+  }
+  .rank-row { padding: 9px 0; cursor: pointer; border-radius: 8px; transition: background .12s; }
+  .rank-row:hover { background: var(--slate-50); }
+  .rank-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .rank-idx { width: 18px; font-size: 11px; color: var(--slate-400); font-variant-numeric: tabular-nums; flex-shrink: 0; text-align: center; }
+  .rank-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .rank-name { font-size: 13px; font-weight: 600; color: var(--slate-700); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rank-proc { font-size: 11px; color: var(--slate-400); margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rank-cat { font-size: 10.5px; color: var(--slate-500); background: var(--slate-100); padding: 1px 6px; border-radius: 5px; flex-shrink: 0; }
+  .rank-time { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--slate-700); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rank-pct { font-size: 11.5px; color: var(--slate-400); width: 44px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .rank-bar-wrap { margin-left: 26px; height: 6px; background: var(--slate-100); border-radius: 999px; overflow: hidden; }
+  .rank-bar { height: 100%; width: 0; border-radius: 999px; transition: width .55s cubic-bezier(.22, 1, .36, 1); }
+  .rank-detail {
+    margin: 8px 0 2px 26px; padding: 8px 10px; background: var(--slate-50); border: 1px solid var(--slate-100);
+    border-radius: 8px; font-size: 11.5px; color: var(--slate-500); display: none; line-height: 1.7;
+  }
+  .rank-row.open .rank-detail { display: block; animation: detailIn .16s ease; }
+  @keyframes detailIn { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+  .rank-detail b { color: var(--slate-600); font-weight: 600; }
+  .rank-detail { cursor: text; user-select: text; -webkit-user-select: text; }
+  .rank-more { text-align: center; padding-top: 8px; margin-top: 4px; border-top: 1px dashed var(--slate-200); }
+  .rank-more button { border: none; background: transparent; color: var(--slate-400); font-size: 11.5px; cursor: pointer; font-family: inherit; padding: 4px 8px; border-radius: 6px; }
+  .rank-more button:hover { color: var(--primary); background: var(--primary-50); }
+
+  /* ── 类别占比 ── */
+  .donut-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .donut { position: relative; width: 152px; height: 152px; }
+  .donut svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .donut .center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .donut .center .t { font-size: 17px; font-weight: 700; color: var(--slate-800); letter-spacing: -.01em; }
+  .donut .center .s { font-size: 10.5px; color: var(--slate-400); margin-top: 2px; }
+  .legend { width: 100%; display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
+  .legend .li { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 2px 0; }
+  .legend .li .dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+  .legend .li .nm { color: var(--slate-600); }
+  .legend .li .tm { margin-left: auto; color: var(--slate-500); font-variant-numeric: tabular-nums; }
+  .legend .li .pc { width: 42px; text-align: right; color: var(--slate-400); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+
+  /* ── 时间线 ── */
+  .timeline-card { margin-bottom: 14px; }
+  .tl-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 12px; }
+  .tl-legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--slate-500); }
+  .tl-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+  .tl-wrap { position: relative; padding: 22px 0 20px; }
+  .tl-track {
+    position: relative; height: 46px; background: var(--slate-50); border-radius: 8px;
+    border: 1px solid var(--slate-100); overflow: hidden;
+  }
+  .tl-grid { position: absolute; inset: 0; pointer-events: none; }
+  .tl-grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--slate-100); }
+  .tl-gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, #f1f5f9 0 6px, #e2e8f0 6px 7px); opacity: .8; }
+  .tl-seg {
+    position: absolute; top: 5px; bottom: 5px; border-radius: 4px; cursor: pointer;
+    transition: filter .12s, transform .12s; min-width: 2px;
+  }
+  .tl-seg:hover { filter: brightness(1.08) saturate(1.1); transform: scaleY(1.06); z-index: 2; }
+  .tl-hours { position: relative; height: 16px; margin-top: 5px; }
+  .tl-hours span { position: absolute; transform: translateX(-50%); font-size: 10px; color: var(--slate-400); font-variant-numeric: tabular-nums; }
+  .tl-hours span:first-child { transform: none; }
+  .tl-hours span:last-child { transform: translateX(-100%); }
+  .tl-hint { font-size: 11.5px; color: var(--slate-400); }
+
+  /* ── 趋势 ── */
+  .trend-card { margin-bottom: 14px; }
+  .trend { display: flex; align-items: flex-end; gap: 6px; height: 150px; padding: 8px 2px 0; }
+  .trend .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 6px; min-width: 0; }
+  .trend .bar-area { width: 100%; flex: 1; display: flex; align-items: flex-end; justify-content: center; }
+  .trend .bar {
+    width: 62%; max-width: 30px; min-height: 2px; border-radius: 5px 5px 2px 2px;
+    background: var(--primary-200); transition: height .5s cubic-bezier(.22, 1, .36, 1), background .15s;
+    cursor: pointer; position: relative;
+  }
+  .trend .col:hover .bar { background: var(--primary); }
+  .trend .col.today .bar { background: var(--primary); }
+  .trend .col.today:hover .bar { background: #204680; }
+  .trend .lbl { font-size: 10.5px; color: var(--slate-400); white-space: nowrap; font-variant-numeric: tabular-nums; height: 14px; line-height: 14px; }
+  .trend .col.today .lbl { color: var(--primary); font-weight: 600; }
+
+  /* ── 热力图 ── */
+  .heat-card { margin-bottom: 14px; }
+  .heat-scroll { overflow-x: auto; padding-bottom: 2px; }
+  .heat { display: grid; grid-template-columns: 34px repeat(24, minmax(14px, 1fr)); gap: 3px; min-width: 560px; }
+  .heat .hcell {
+    height: 20px; border-radius: 4px; background: var(--slate-100);
+    transition: transform .1s; cursor: default;
+  }
+  .heat .hcell:hover { transform: scale(1.25); outline: 1.5px solid var(--slate-700); z-index: 1; }
+  .heat .hlabel { font-size: 10px; color: var(--slate-400); display: flex; align-items: center; }
+  .heat .htick { font-size: 10px; color: var(--slate-400); text-align: center; font-variant-numeric: tabular-nums; }
+  .heat-scale { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 8px; font-size: 10.5px; color: var(--slate-400); }
+  .heat-scale i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+  /* ── 规则抽屉 ── */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, .35); z-index: 40;
+    opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .overlay.show { opacity: 1; pointer-events: auto; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 460px; max-width: 92vw; z-index: 50;
+    background: #fff; box-shadow: -12px 0 40px rgba(15, 23, 42, .18);
+    transform: translateX(100%); transition: transform .26s cubic-bezier(.22, 1, .36, 1);
+    display: flex; flex-direction: column;
+  }
+  .drawer.show { transform: translateX(0); }
+  .drawer-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--slate-100); }
+  .drawer-head h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--slate-800); }
+  .drawer-head p { margin: 4px 0 0; font-size: 11.5px; color: var(--slate-500); line-height: 1.5; }
+  .drawer-head code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: var(--slate-100); padding: 1px 5px; border-radius: 4px; color: var(--slate-600); }
+  .drawer-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
+  .drawer-body .sec-title { font-size: 11px; font-weight: 600; color: var(--slate-400); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 8px; }
+  .cat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+  .cat-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--slate-600); background: var(--slate-50); border: 1px solid var(--slate-200); padding: 3px 8px; border-radius: 999px; }
+  .cat-chip i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .rule-list { display: flex; flex-direction: column; gap: 8px; }
+  .rule-item { border: 1px solid var(--slate-200); border-radius: 10px; padding: 10px 12px; background: #fff; }
+  .rule-line { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .rule-line + .rule-line { margin-top: 6px; }
+  .rule-tag { font-size: 10.5px; color: var(--slate-500); background: var(--slate-100); border-radius: 5px; padding: 1px 6px; flex-shrink: 0; }
+  .rule-code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--slate-700); background: var(--slate-50); border: 1px solid var(--slate-100); padding: 1px 6px; border-radius: 5px; word-break: break-all; }
+  .rule-arrow { color: var(--slate-300); }
+  .rule-app { font-weight: 600; color: var(--slate-700); }
+  .rule-cat { font-size: 10.5px; padding: 1px 7px; border-radius: 5px; background: var(--primary-50); color: var(--primary); margin-left: auto; flex-shrink: 0; }
+  .drawer-foot { padding: 12px 20px; border-top: 1px solid var(--slate-100); display: flex; gap: 8px; justify-content: flex-end; }
+  .drawer-note { margin-top: 14px; padding: 10px 12px; background: var(--slate-50); border: 1px dashed var(--slate-200); border-radius: 8px; font-size: 11.5px; color: var(--slate-500); line-height: 1.6; }
+
+  /* ── 规则抽屉：可编辑 ── */
+  .cat-chip button {
+    border: none; background: transparent; color: var(--slate-400); cursor: pointer;
+    padding: 0 0 0 2px; font-size: 12px; line-height: 1;
+  }
+  .cat-chip button:hover { color: #ef4444; }
+  .cat-add { display: flex; gap: 6px; margin: -8px 0 18px; }
+  .inp {
+    height: 28px; border: 1px solid var(--slate-200); border-radius: 6px; padding: 0 8px;
+    font-size: 12px; color: var(--slate-700); background: #fff; font-family: inherit; min-width: 0;
+  }
+  .inp:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(40, 85, 156, .14); }
+  .inp::placeholder { color: var(--slate-300); }
+  select.inp { padding-right: 2px; cursor: pointer; }
+  .rule-edit { border: 1px solid var(--slate-200); border-radius: 10px; padding: 9px 10px; background: #fff; }
+  .rule-edit + .rule-edit { margin-top: 8px; }
+  .re-head { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+  .re-idx { font-size: 10.5px; color: var(--slate-400); font-variant-numeric: tabular-nums; width: 18px; flex-shrink: 0; }
+  .re-actions { margin-left: auto; display: flex; gap: 2px; }
+  .icon-btn {
+    width: 24px; height: 24px; border: none; background: transparent; border-radius: 6px;
+    color: var(--slate-400); cursor: pointer; display: inline-flex; align-items: center;
+    justify-content: center; font-size: 12px; transition: all .12s; font-family: inherit;
+  }
+  .icon-btn:hover { background: var(--slate-100); color: var(--slate-700); }
+  .icon-btn:disabled { opacity: .35; cursor: default; }
+  .icon-btn:disabled:hover { background: transparent; color: var(--slate-400); }
+  .icon-btn.del:hover { background: #fef2f2; color: #dc2626; }
+  .re-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .re-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .re-field label { font-size: 10px; color: var(--slate-400); padding-left: 1px; }
+  .re-field .inp { width: 100%; }
+  .add-rule-btn {
+    width: 100%; margin-top: 10px; border: 1px dashed var(--slate-300); background: transparent;
+    color: var(--slate-500); border-radius: 9px; padding: 8px; font-size: 12px; cursor: pointer;
+    font-family: inherit; transition: all .15s;
+  }
+  .add-rule-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-50); }
+  .drawer-error {
+    margin-top: 10px; font-size: 11.5px; color: #dc2626; background: #fef2f2;
+    border: 1px solid #fecaca; padding: 6px 9px; border-radius: 7px; display: none;
+  }
+  .drawer-error.show { display: block; }
+  .toast {
+    position: fixed; bottom: 28px; left: 50%; transform: translate(-50%, 8px);
+    background: rgba(15, 23, 42, .92); color: #fff; font-size: 12px; padding: 8px 16px;
+    border-radius: 9px; z-index: 120; opacity: 0; pointer-events: none; transition: all .2s;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .25);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* ── 时间线截图打点 ── */
+  .tl-shot {
+    position: absolute; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
+    border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(15, 23, 42, .28);
+    cursor: pointer; z-index: 3; transition: transform .12s;
+  }
+  .tl-shot:hover { transform: scale(1.6); z-index: 4; }
+  .tl-seg { cursor: pointer; }
+  .tl-shot-legend { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--slate-500); }
+  .tl-shot-legend i { width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(15, 23, 42, .28); display: inline-block; }
+
+  /* ── 应用排行：截图条 + 摘要 ── */
+  .rank-shots { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .rank-shots-scroll { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; flex: 1; min-width: 0; }
+  .mini-shot {
+    flex-shrink: 0; width: 92px; cursor: pointer; border-radius: 7px; overflow: hidden;
+    border: 1px solid var(--slate-200); background: #fff; transition: all .15s; padding: 0;
+    font-family: inherit; text-align: left; display: block;
+  }
+  .mini-shot:hover { border-color: var(--primary); box-shadow: 0 4px 12px rgba(40, 85, 156, .18); transform: translateY(-1px); }
+  .mini-screen { height: 52px; position: relative; overflow: hidden; padding: 6px 7px; }
+  .mini-screen .mb { display: flex; gap: 3px; margin-bottom: 5px; }
+  .mini-screen .mb i { width: 4px; height: 4px; border-radius: 50%; background: rgba(255, 255, 255, .65); display: block; }
+  .mini-screen .ml { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .55); margin-bottom: 3px; }
+  .mini-shot .mt { font-size: 9.5px; color: var(--slate-400); padding: 3px 6px 4px; display: flex; align-items: center; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .mini-shot .mt em { font-style: normal; color: var(--slate-300); font-size: 9px; }
+  .rank-detail .dt-label { font-size: 10.5px; color: var(--slate-400); margin-top: 8px; }
+  .rank-detail .dt-label:first-child { margin-top: 0; }
+
+  /* ── 灯箱 ── */
+  .lb-overlay {
+    position: fixed; inset: 0; background: rgba(2, 6, 23, .78); z-index: 200;
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none; transition: opacity .18s;
+  }
+  .lb-overlay.show { opacity: 1; pointer-events: auto; }
+  .lb {
+    width: min(1060px, 94vw); height: min(660px, 90vh); background: #fff; border-radius: 14px;
+    overflow: hidden; display: flex; flex-direction: column;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .45); transform: scale(.97); transition: transform .18s;
+  }
+  .lb-overlay.show .lb { transform: none; }
+  .lb-top {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+    border-bottom: 1px solid var(--slate-200); background: var(--slate-50); flex-shrink: 0;
+  }
+  .lb-top .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .lb-top .lb-app { font-size: 13px; font-weight: 600; color: var(--slate-800); }
+  .lb-top .lb-time { font-size: 11.5px; color: var(--slate-500); font-variant-numeric: tabular-nums; }
+  .lb-top .lb-title { font-size: 11.5px; color: var(--slate-400); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .lb-top .lb-file {
+    font-size: 13px; font-weight: 600; color: var(--slate-800);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;
+  }
+  .lb-top .lb-close {
+    width: 28px; height: 28px; border: none; background: transparent; border-radius: 7px;
+    color: var(--slate-500); cursor: pointer; font-size: 14px; flex-shrink: 0;
+  }
+  .lb-top .lb-close:hover { background: var(--slate-200); color: var(--slate-800); }
+  .lb-win {
+    background: #fff; border: 1px solid var(--slate-200); border-radius: 9px;
+    padding: 9px 10px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .lb-win .wrow { display: flex; align-items: flex-start; gap: 8px; font-size: 11.5px; line-height: 1.5; }
+  .lb-win .wrow .wk { flex-shrink: 0; width: 52px; color: var(--slate-400); font-size: 10.5px; line-height: 1.65; }
+  .lb-win .wrow .wv { color: var(--slate-700); word-break: break-all; min-width: 0; }
+  .btn.danger { color: #dc2626; border-color: #fecaca; }
+  .btn.danger:hover { background: #fef2f2; color: #b91c1c; }
+  .lb-body { flex: 1; display: flex; min-height: 0; }
+  .lb-stage {
+    flex: 1.55; min-width: 0; background: #0f172a; position: relative;
+    display: flex; align-items: center; justify-content: center; padding: 22px;
+  }
+  .lb-stage .big-shot { width: 100%; max-width: 640px; }
+  #lbShot { width: 100%; display: flex; justify-content: center; }
+  .lb-nav {
+    position: absolute; top: 50%; transform: translateY(-50%); width: 34px; height: 34px;
+    border-radius: 50%; border: none; background: rgba(255, 255, 255, .92); color: var(--slate-700);
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .3); transition: all .15s; font-size: 14px;
+  }
+  .lb-nav:hover { background: #fff; transform: translateY(-50%) scale(1.06); }
+  .lb-nav:disabled { opacity: .25; cursor: default; }
+  .lb-nav.prev { left: 12px; }
+  .lb-nav.next { right: 12px; }
+  .lb-counter {
+    position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; color: #cbd5e1; background: rgba(15, 23, 42, .6); padding: 2px 9px; border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .lb-info {
+    width: 308px; flex-shrink: 0; border-left: 1px solid var(--slate-200);
+    padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  }
+  .lb-info .sec { font-size: 10.5px; font-weight: 600; color: var(--slate-400); text-transform: uppercase; letter-spacing: .04em; }
+  .lb-info .ocr-box {
+    background: var(--slate-50); border: 1px solid var(--slate-100); border-radius: 9px;
+    padding: 9px 10px; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px;
+    line-height: 1.7; color: var(--slate-600); white-space: pre-wrap; word-break: break-word;
+    max-height: 190px; overflow-y: auto;
+  }
+  .lb-info .meta-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--slate-500); }
+  .lb-info .meta-row b { color: var(--slate-700); font-weight: 600; }
+  .lb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .lb-actions .btn { padding: 5px 10px; font-size: 11.5px; }
+  .lb-actions .btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .lb-film {
+    display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--slate-200);
+    background: var(--slate-50); overflow-x: auto; flex-shrink: 0; align-items: center;
+  }
+  .lb-film .film-item {
+    flex-shrink: 0; border: 2px solid transparent; border-radius: 7px; padding: 0; background: transparent;
+    cursor: pointer; overflow: hidden; width: 74px; opacity: .65; transition: all .15s; font-family: inherit;
+  }
+  .lb-film .film-item:hover { opacity: 1; }
+  .lb-film .film-item.active { border-color: var(--primary); opacity: 1; }
+  .lb-film .film-item .mini-screen { height: 40px; padding: 5px; }
+  .lb-film .film-item .ft { font-size: 9px; color: var(--slate-500); text-align: center; padding: 2px 0; font-variant-numeric: tabular-nums; }
+
+  /* 伪截图（灯箱大图） */
+  .big-shot {
+    aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; background: #fff;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .45); display: flex; flex-direction: column;
+    border: 1px solid rgba(255, 255, 255, .08);
+  }
+  .bs-bar {
+    height: 30px; background: #1e293b; color: #cbd5e1; display: flex; align-items: center; gap: 8px;
+    padding: 0 12px; font-size: 11.5px; flex-shrink: 0;
+  }
+  .bs-bar .dots { display: flex; gap: 5px; flex-shrink: 0; }
+  .bs-bar .dots i { width: 8px; height: 8px; border-radius: 50%; background: #475569; display: block; }
+  .bs-bar .bs-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bs-body { flex: 1; display: flex; min-height: 0; position: relative; }
+  .bs-side { width: 96px; flex-shrink: 0; padding: 12px 10px; display: flex; flex-direction: column; gap: 7px; }
+  .bs-side i { height: 7px; border-radius: 4px; display: block; }
+  .bs-main { flex: 1; padding: 14px 16px; overflow: hidden; }
+  .bs-text {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; line-height: 1.85;
+    color: #334155; white-space: pre-wrap; word-break: break-word;
+  }
+  .bs-stamp {
+    position: absolute; right: 10px; bottom: 8px; font-size: 10px; color: rgba(15, 23, 42, .38);
+    font-variant-numeric: tabular-nums;
+  }
+  .lb-empty { color: var(--slate-300); font-size: 12px; text-align: center; padding: 20px; }
+
+  @media (max-width: 900px) {
+    .lb-body { flex-direction: column; }
+    .lb-info { width: auto; border-left: none; border-top: 1px solid var(--slate-200); max-height: 220px; }
+  }
+
+  /* ── Tooltip ── */
+  .tip {
+    position: fixed; z-index: 100; pointer-events: none; opacity: 0; transition: opacity .12s;
+    background: var(--slate-900); color: #fff; font-size: 11.5px; line-height: 1.5;
+    padding: 8px 10px; border-radius: 8px; max-width: 280px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, .3);
+  }
+  .tip.show { opacity: 1; }
+  .tip .tt { font-weight: 600; margin-bottom: 2px; display: flex; align-items: center; gap: 6px; }
+  .tip .tt i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .tip .tm { color: var(--slate-300); }
+  .tip .ti { color: var(--slate-400); font-size: 11px; margin-top: 3px; word-break: break-all; }
+
+  .empty-hint { font-size: 11.5px; color: var(--slate-400); margin-top: 10px; }
+
+  @media (max-width: 1100px) {
+    .stat-grid { grid-template-columns: repeat(2, 1fr); }
+    .cols { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 标题栏 -->
+<div class="titlebar">
+  <div class="brand">
+    <span class="logo">S</span>
+    <span>Screen Snap</span>
+  </div>
+  <div class="win-btns">
+    <span>&#8211;</span>
+    <span>&#9633;</span>
+    <span class="close">&#10005;</span>
+  </div>
+</div>
+
+<div class="app">
+  <!-- 侧栏 -->
+  <aside class="sidebar">
+    <div class="sb-brand">
+      <div class="logo">S</div>
+      <div>
+        <h1>Screen Snap</h1>
+        <p>屏幕快照记录</p>
+      </div>
+    </div>
+    <nav class="sb-nav">
+      <a class="sb-item" href="javascript:void(0)">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+        控制台
+      </a>
+      <a class="sb-item" href="javascript:void(0)">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        历史截图
+      </a>
+      <a class="sb-item active" href="javascript:void(0)">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        使用统计
+      </a>
+      <a class="sb-item settings" href="javascript:void(0)">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        设置
+      </a>
+    </nav>
+    <div class="sb-status">
+      <span class="dot-wrap"><span class="dot-ping"></span><span class="dot"></span></span>
+      <span class="txt">正在录制</span>
+    </div>
+  </aside>
+
+  <!-- 主内容 -->
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div>
+          <h2>使用统计</h2>
+          <p>基于前台窗口记录的使用时长统计（界面原型，数据为示意）</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" onclick="openDrawer()">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+            应用规则
+          </button>
+          <button class="btn" onclick="render(true)">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            刷新
+          </button>
+        </div>
+      </div>
+
+      <!-- 工具栏 -->
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="seg" id="seg">
+            <button data-range="day" class="active">日</button>
+            <button data-range="week">周</button>
+            <button data-range="month">月</button>
+          </div>
+          <div class="date-nav">
+            <button onclick="shiftDate(-1)" title="上一段">
+              <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+            <span class="label" id="dateLabel">2026-12-19</span>
+            <button onclick="shiftDate(1)" title="下一段">
+              <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            <button class="today" onclick="goToday()">今天</button>
+          </div>
+        </div>
+        <div class="rec-info">
+          <span class="pill"><i></i>记录中</span>
+          <span>间隔 5 秒 · 随定时截图启停</span>
+        </div>
+      </div>
+
+      <!-- 概览卡片 -->
+      <div class="stat-grid" id="statGrid"></div>
+
+      <!-- 排行 + 类别 -->
+      <div class="cols">
+        <div class="card card-pad">
+          <div class="card-title">
+            <h3>应用排行</h3>
+            <span class="sub" id="rankSub"></span>
+          </div>
+          <div id="rankList"></div>
+        </div>
+        <div class="card card-pad">
+          <div class="card-title">
+            <h3>类别占比</h3>
+            <span class="sub">按使用时长</span>
+          </div>
+          <div class="donut-wrap">
+            <div class="donut">
+              <svg id="donutSvg" viewBox="0 0 42 42"></svg>
+              <div class="center">
+                <span class="t" id="donutTotal">0</span>
+                <span class="s">记录总时长</span>
+              </div>
+            </div>
+            <div class="legend" id="legend"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 时间线（日） -->
+      <div class="card card-pad timeline-card" id="timelineCard">
+        <div class="card-title">
+          <h3>当日时间线</h3>
+          <span class="sub">0:00 — 24:00，悬停查看详情</span>
+        </div>
+        <div class="tl-wrap">
+          <div class="tl-track" id="tlTrack"></div>
+          <div class="tl-hours" id="tlHours"></div>
+        </div>
+        <div class="tl-legend" id="tlLegend"></div>
+      </div>
+
+      <!-- 趋势（周/月） -->
+      <div class="card card-pad trend-card" id="trendCard">
+        <div class="card-title">
+          <h3 id="trendTitle">每日使用时长</h3>
+          <span class="sub" id="trendSub"></span>
+        </div>
+        <div class="trend" id="trend"></div>
+      </div>
+
+      <!-- 热力图（周/月） -->
+      <div class="card card-pad heat-card" id="heatCard">
+        <div class="card-title">
+          <h3>活跃时段热力图</h3>
+          <span class="sub" id="heatSub"></span>
+        </div>
+        <div class="heat-scroll"><div class="heat" id="heat"></div></div>
+        <div class="heat-scale">
+          <span>少</span>
+          <i style="background:#f1f5f9"></i>
+          <i style="background:rgba(40,85,156,.22)"></i>
+          <i style="background:rgba(40,85,156,.45)"></i>
+          <i style="background:rgba(40,85,156,.68)"></i>
+          <i style="background:rgba(40,85,156,.9)"></i>
+          <span>多</span>
+        </div>
+      </div>
+
+      <div class="empty-hint">原型说明：数据为静态示意；实际页面数据来自 <code>window_logs/YYYY-MM-DD.csv</code>，应用名与类别由 <code>usage_config.json</code> 决定。</div>
+    </div>
+  </main>
+</div>
+
+<!-- 规则抽屉 -->
+<div class="overlay" id="overlay" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <h3>应用规则</h3>
+    <p>对应程序目录下的 <code>usage_config.json</code>，按顺序匹配、第一条命中生效。在这里增删改规则或类别后点「保存并刷新」，统计会立即按新规则重新归类。</p>
+  </div>
+  <div class="drawer-body">
+    <p class="sec-title">类别</p>
+    <div class="cat-chips" id="catChips"></div>
+    <div class="cat-add">
+      <input class="inp" id="newCatInput" placeholder="新增类别，如「学习」" style="flex:1"
+        onkeydown="if(event.key==='Enter'){addCategory();}" />
+      <button class="btn" onclick="addCategory()">添加</button>
+    </div>
+    <p class="sec-title">规则列表（自上而下依次匹配，第一条命中生效）</p>
+    <div class="rule-list" id="ruleList"></div>
+    <button class="add-rule-btn" onclick="addRule()">＋ 新增规则</button>
+    <div class="drawer-error" id="drawerError"></div>
+    <div class="drawer-note">
+      也可以直接用文本编辑器修改 <code>usage_config.json</code>。没有规则命中时：有进程名显示进程名本身、类别「其他」；没有进程名显示「未知」。
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <button class="btn" onclick="closeDrawer()">取消</button>
+    <button class="btn primary" onclick="saveDrawer()">保存并刷新</button>
+  </div>
+</aside>
+
+<!-- 截图灯箱 -->
+<div class="lb-overlay" id="lbOverlay" onclick="if(event.target===this) closeLightbox()">
+  <div class="lb">
+    <div class="lb-top">
+      <span class="lb-dot" id="lbDot"></span>
+      <span class="lb-file" id="lbFile"></span>
+      <button class="lb-close" onclick="closeLightbox()" title="关闭 (Esc)">✕</button>
+    </div>
+    <div class="lb-body">
+      <div class="lb-stage">
+        <button class="lb-nav prev" id="lbPrev" onclick="lbStep(-1)" title="上一张 (←)">‹</button>
+        <div id="lbShot"></div>
+        <button class="lb-nav next" id="lbNext" onclick="lbStep(1)" title="下一张 (→)">›</button>
+        <span class="lb-counter" id="lbCounter"></span>
+      </div>
+      <div class="lb-info">
+        <div class="meta-row" id="lbMeta"></div>
+        <div class="lb-win" id="lbWin"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <div class="sec">OCR 识别文字</div>
+          <button
+            style="font-size:11px;font-weight:500;color:var(--primary);background:none;border:none;cursor:pointer;font-family:inherit;padding:0"
+            onclick="showToast('原型演示：实际会调用 reocr_screenshot 重新识别')"
+          >重新识别</button>
+        </div>
+        <div class="ocr-box" id="lbOcr"></div>
+        <div class="lb-actions" style="margin-top:auto; justify-content:flex-end; padding-bottom:6px">
+          <button class="btn" id="lbCopy" onclick="lbCopyOcr()">复制文字</button>
+          <button class="btn" onclick="showToast('原型演示：实际会调用 reveal_screenshot 在资源管理器中定位文件')">打开目录</button>
+          <button class="btn danger" onclick="showToast('原型演示：实际会弹出删除确认框')">删除</button>
+        </div>
+      </div>
+    </div>
+    <div class="lb-film" id="lbFilm"></div>
+  </div>
+</div>
+
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ───────────────────────── 配色 ─────────────────────────
+const CAT_COLORS = {
+  '开发': '#28559c',
+  '沟通': '#10b981',
+  '浏览器': '#6366f1',
+  '办公': '#f59e0b',
+  '学习': '#14b8a6',
+  '设计': '#f97316',
+  '娱乐': '#ec4899',
+  '游戏': '#8b5cf6',
+  '系统': '#64748b',
+  '其他': '#94a3b8',
+  '未知': '#cbd5e1',
+};
+
+// ───────────────────────── 示意数据 ─────────────────────────
+const DAY = {
+  label: '2026-12-19',
+  apps: [
+    { name: 'VS Code', process: 'Code.exe', category: '开发', seconds: 0,
+      titles: ['foreground.rs - screen-snapshot - Visual Studio Code', 'Usage.vue - screen-snapshot - Visual Studio Code'] },
+    { name: 'IntelliJ IDEA', process: 'idea64.exe', category: '开发', seconds: 0,
+      titles: ['screen-snapshot – UsageService.java [screen-snapshot]'] },
+    { name: 'Windows Terminal', process: 'WindowsTerminal.exe', category: '开发', seconds: 0,
+      titles: ['Windows PowerShell'] },
+    { name: '腾讯会议', process: 'wemeetapp.exe', category: '沟通', seconds: 0,
+      titles: ['产品周会', '方案评审 - 腾讯会议'] },
+    { name: '钉钉', process: 'DingTalk.exe', category: '沟通', seconds: 0,
+      titles: ['钉钉'] },
+    { name: '飞书', process: 'Feishu.exe', category: '沟通', seconds: 0,
+      titles: ['飞书 - 产品研发群'] },
+    { name: '微信', process: 'WeChat.exe', category: '沟通', seconds: 0,
+      titles: ['微信', '文件传输助手'] },
+    { name: 'Chrome', process: 'chrome.exe', category: '浏览器', seconds: 0,
+      titles: ['GetForegroundWindow - Win32 apps - Microsoft Learn'] },
+    { name: 'Edge', process: 'msedge.exe', category: '浏览器', seconds: 0,
+      titles: ['Windows 11 SDK 组件列表 - Microsoft Docs - Microsoft Edge'] },
+    { name: 'Word', process: 'WINWORD.EXE', category: '办公', seconds: 0,
+      titles: ['使用统计方案.docx - Word'] },
+    { name: 'Excel', process: 'EXCEL.EXE', category: '办公', seconds: 0,
+      titles: ['使用统计-排期.xlsx - Excel'] },
+    { name: 'PowerPoint', process: 'POWERPNT.EXE', category: '办公', seconds: 0,
+      titles: ['Q4 产品评审.pptx - PowerPoint'] },
+    { name: 'Obsidian', process: 'Obsidian.exe', category: '学习', seconds: 0,
+      titles: ['Win32 窗口采样笔记 - Obsidian'] },
+    { name: 'Figma', process: 'Figma.exe', category: '设计', seconds: 0,
+      titles: ['Screen Snap 使用统计 - Figma'] },
+    { name: 'Photoshop', process: 'Photoshop.exe', category: '设计', seconds: 0,
+      titles: ['banner-2026.psd @ 50% (RGB/8) - Photoshop'] },
+    { name: '剪映', process: 'JianyingPro.exe', category: '设计', seconds: 0,
+      titles: ['剪映专业版'] },
+    { name: '网易云音乐', process: 'cloudmusic.exe', category: '娱乐', seconds: 0,
+      titles: ['网易云音乐'] },
+    { name: 'Steam', process: 'Steam.exe', category: '娱乐', seconds: 0,
+      titles: ['Steam'] },
+    { name: '哔哩哔哩', process: 'bilibili.exe', category: '娱乐', seconds: 0,
+      titles: ['哔哩哔哩 (゜-゜)つロ 干杯~-bilibili'] },
+    { name: '原神', process: '', category: '游戏', seconds: 0,
+      titles: ['原神'] },
+    { name: '文件资源管理器', process: 'explorer.exe', category: '系统', seconds: 0,
+      titles: ['window_logs'] },
+    { name: '未知', process: '', category: '未知', seconds: 0,
+      titles: ['管理员: Windows PowerShell'] },
+  ],
+  timeline: [
+    { s: 542,  e: 550,  app: '文件资源管理器', cat: '系统', title: 'window_logs' },
+    { s: 550,  e: 575,  app: 'Obsidian', cat: '学习', title: 'Win32 窗口采样笔记 - Obsidian' },
+    { s: 575,  e: 625,  app: 'VS Code', cat: '开发', title: 'foreground.rs - screen-snapshot - Visual Studio Code' },
+    { s: 625,  e: 645,  app: '钉钉', cat: '沟通', title: '钉钉' },
+    { s: 645,  e: 680,  app: 'VS Code', cat: '开发', title: 'foreground.rs - screen-snapshot - Visual Studio Code' },
+    { s: 680,  e: 700,  app: 'Chrome', cat: '浏览器', title: 'GetForegroundWindow - Win32 apps - Microsoft Learn' },
+    { s: 700,  e: 725,  app: '腾讯会议', cat: '沟通', title: '产品周会' },
+    { s: 725,  e: 750,  app: '微信', cat: '沟通', title: '文件传输助手' },
+    { s: 800,  e: 830,  app: 'IntelliJ IDEA', cat: '开发', title: 'screen-snapshot – UsageService.java [screen-snapshot]' },
+    { s: 830,  e: 875,  app: 'VS Code', cat: '开发', title: 'Usage.vue - screen-snapshot - Visual Studio Code' },
+    { s: 875,  e: 905,  app: '飞书', cat: '沟通', title: '飞书 - 产品研发群' },
+    { s: 905,  e: 950,  app: '腾讯会议', cat: '沟通', title: '方案评审 - 腾讯会议' },
+    { s: 950,  e: 980,  app: 'Word', cat: '办公', title: '使用统计方案.docx - Word' },
+    { s: 980,  e: 1005, app: '微信', cat: '沟通', title: '微信' },
+    { s: 1005, e: 1035, app: 'Chrome', cat: '浏览器', title: 'GetForegroundWindow - Win32 apps - Microsoft Learn' },
+    { s: 1035, e: 1060, app: 'Edge', cat: '浏览器', title: 'Windows 11 SDK 组件列表 - Microsoft Docs - Microsoft Edge' },
+    { s: 1060, e: 1080, app: 'Excel', cat: '办公', title: '使用统计-排期.xlsx - Excel' },
+    { s: 1080, e: 1100, app: 'Figma', cat: '设计', title: 'Screen Snap 使用统计 - Figma' },
+    { s: 1140, e: 1180, app: 'Photoshop', cat: '设计', title: 'banner-2026.psd @ 50% (RGB/8) - Photoshop' },
+    { s: 1180, e: 1200, app: '剪映', cat: '设计', title: '剪映专业版' },
+    { s: 1200, e: 1220, app: '网易云音乐', cat: '娱乐', title: '网易云音乐' },
+    { s: 1220, e: 1240, app: 'Steam', cat: '娱乐', title: 'Steam' },
+    { s: 1240, e: 1260, app: '哔哩哔哩', cat: '娱乐', title: '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili' },
+    { s: 1260, e: 1285, app: '原神', cat: '游戏', title: '原神' },
+    { s: 1285, e: 1305, app: '网易云音乐', cat: '娱乐', title: '网易云音乐' },
+    { s: 1305, e: 1325, app: 'Windows Terminal', cat: '开发', title: 'Windows PowerShell' },
+    { s: 1325, e: 1340, app: 'PowerPoint', cat: '办公', title: 'Q4 产品评审.pptx - PowerPoint' },
+    { s: 1340, e: 1350, app: '未知', cat: '未知', title: '管理员: Windows PowerShell' },
+  ],
+};
+
+// 按时间线重算当天各应用时长，保证应用排行与时间线数据一致
+(function syncDayTotals() {
+  const sums = {};
+  for (const s of DAY.timeline) sums[s.app] = (sums[s.app] || 0) + (s.e - s.s) * 60;
+  for (const a of DAY.apps) a.seconds = sums[a.name] || 0;
+  DAY.apps = DAY.apps.filter(a => a.seconds > 0).sort((a, b) => b.seconds - a.seconds);
+})();
+
+const WEEK = {
+  label: '2026-12-14 — 2026-12-20',
+  days: 6,
+  apps: [
+    { name: 'VS Code', process: 'Code.exe', category: '开发', seconds: 46800,
+      titles: ['foreground.rs - screen-snapshot - Visual Studio Code'] },
+    { name: 'Chrome', process: 'chrome.exe', category: '浏览器', seconds: 18000,
+      titles: ['GetForegroundWindow - Win32 apps - Microsoft Learn'] },
+    { name: '微信', process: 'WeChat.exe', category: '沟通', seconds: 12600,
+      titles: ['微信'] },
+    { name: '腾讯会议', process: 'wemeetapp.exe', category: '沟通', seconds: 12000,
+      titles: ['产品周会'] },
+    { name: 'Word', process: 'WINWORD.EXE', category: '办公', seconds: 10800,
+      titles: ['使用统计方案.docx - Word'] },
+    { name: 'IntelliJ IDEA', process: 'idea64.exe', category: '开发', seconds: 8400,
+      titles: ['screen-snapshot – UsageService.java'] },
+    { name: '钉钉', process: 'DingTalk.exe', category: '沟通', seconds: 7200,
+      titles: ['钉钉'] },
+    { name: '飞书', process: 'Feishu.exe', category: '沟通', seconds: 5400,
+      titles: ['飞书 - 产品研发群'] },
+    { name: 'Excel', process: 'EXCEL.EXE', category: '办公', seconds: 5400,
+      titles: ['使用统计-排期.xlsx - Excel'] },
+    { name: 'Edge', process: 'msedge.exe', category: '浏览器', seconds: 4200,
+      titles: ['Windows 11 SDK 组件列表 - Microsoft Docs - Microsoft Edge'] },
+    { name: 'Obsidian', process: 'Obsidian.exe', category: '学习', seconds: 4200,
+      titles: ['Win32 窗口采样笔记 - Obsidian'] },
+    { name: 'Figma', process: 'Figma.exe', category: '设计', seconds: 4200,
+      titles: ['Screen Snap 使用统计 - Figma'] },
+    { name: 'Photoshop', process: 'Photoshop.exe', category: '设计', seconds: 3600,
+      titles: ['banner-2026.psd @ 50% (RGB/8) - Photoshop'] },
+    { name: '剪映', process: 'JianyingPro.exe', category: '设计', seconds: 2400,
+      titles: ['剪映专业版'] },
+    { name: 'PowerPoint', process: 'POWERPNT.EXE', category: '办公', seconds: 3000,
+      titles: ['Q4 产品评审.pptx - PowerPoint'] },
+    { name: '网易云音乐', process: 'cloudmusic.exe', category: '娱乐', seconds: 3600,
+      titles: ['网易云音乐'] },
+    { name: 'Steam', process: 'Steam.exe', category: '娱乐', seconds: 3000,
+      titles: ['Steam'] },
+    { name: '哔哩哔哩', process: 'bilibili.exe', category: '娱乐', seconds: 3600,
+      titles: ['哔哩哔哩 (゜-゜)つロ 干杯~-bilibili'] },
+    { name: '原神', process: '', category: '游戏', seconds: 3600,
+      titles: ['原神'] },
+    { name: '文件资源管理器', process: 'explorer.exe', category: '系统', seconds: 3600,
+      titles: ['window_logs'] },
+    { name: 'Windows Terminal', process: 'WindowsTerminal.exe', category: '开发', seconds: 3000,
+      titles: ['Windows PowerShell'] },
+    { name: '未知', process: '', category: '未知', seconds: 3600,
+      titles: ['管理员: Windows PowerShell'] },
+  ],
+  trend: [
+    { label: '周一', value: 432 }, { label: '周二', value: 486 }, { label: '周三', value: 384 },
+    { label: '周四', value: 468 }, { label: '周五', value: 414 }, { label: '周六', value: 718, today: true },
+    { label: '周日', value: 0 },
+  ],
+};
+
+const MONTH = {
+  label: '2026 年 12 月',
+  days: 30,
+  apps: [
+    { name: 'VS Code', process: 'Code.exe', category: '开发', seconds: 171000,
+      titles: ['foreground.rs - screen-snapshot - Visual Studio Code'] },
+    { name: 'Chrome', process: 'chrome.exe', category: '浏览器', seconds: 64800,
+      titles: ['GetForegroundWindow - Win32 apps - Microsoft Learn'] },
+    { name: '微信', process: 'WeChat.exe', category: '沟通', seconds: 45000,
+      titles: ['微信'] },
+    { name: '腾讯会议', process: 'wemeetapp.exe', category: '沟通', seconds: 43200,
+      titles: ['产品周会'] },
+    { name: 'Word', process: 'WINWORD.EXE', category: '办公', seconds: 37800,
+      titles: ['使用统计方案.docx - Word'] },
+    { name: 'IntelliJ IDEA', process: 'idea64.exe', category: '开发', seconds: 30600,
+      titles: ['screen-snapshot – UsageService.java'] },
+    { name: '钉钉', process: 'DingTalk.exe', category: '沟通', seconds: 25200,
+      titles: ['钉钉'] },
+    { name: '飞书', process: 'Feishu.exe', category: '沟通', seconds: 19800,
+      titles: ['飞书 - 产品研发群'] },
+    { name: 'Excel', process: 'EXCEL.EXE', category: '办公', seconds: 19800,
+      titles: ['使用统计-排期.xlsx - Excel'] },
+    { name: 'Edge', process: 'msedge.exe', category: '浏览器', seconds: 14400,
+      titles: ['Windows 11 SDK 组件列表 - Microsoft Docs - Microsoft Edge'] },
+    { name: 'Obsidian', process: 'Obsidian.exe', category: '学习', seconds: 18000,
+      titles: ['Win32 窗口采样笔记 - Obsidian'] },
+    { name: 'Figma', process: 'Figma.exe', category: '设计', seconds: 14400,
+      titles: ['Screen Snap 使用统计 - Figma'] },
+    { name: 'Photoshop', process: 'Photoshop.exe', category: '设计', seconds: 12600,
+      titles: ['banner-2026.psd @ 50% (RGB/8) - Photoshop'] },
+    { name: '剪映', process: 'JianyingPro.exe', category: '设计', seconds: 7200,
+      titles: ['剪映专业版'] },
+    { name: 'PowerPoint', process: 'POWERPNT.EXE', category: '办公', seconds: 10800,
+      titles: ['Q4 产品评审.pptx - PowerPoint'] },
+    { name: '网易云音乐', process: 'cloudmusic.exe', category: '娱乐', seconds: 14400,
+      titles: ['网易云音乐'] },
+    { name: 'Steam', process: 'Steam.exe', category: '娱乐', seconds: 10800,
+      titles: ['Steam'] },
+    { name: '哔哩哔哩', process: 'bilibili.exe', category: '娱乐', seconds: 14400,
+      titles: ['哔哩哔哩 (゜-゜)つロ 干杯~-bilibili'] },
+    { name: '原神', process: '', category: '游戏', seconds: 12600,
+      titles: ['原神'] },
+    { name: '文件资源管理器', process: 'explorer.exe', category: '系统', seconds: 14400,
+      titles: ['window_logs'] },
+    { name: 'Windows Terminal', process: 'WindowsTerminal.exe', category: '开发', seconds: 10800,
+      titles: ['Windows PowerShell'] },
+    { name: '未知', process: '', category: '未知', seconds: 14400,
+      titles: ['管理员: Windows PowerShell'] },
+  ],
+  trend: null, // 运行时生成 30 天
+};
+
+const RULES = [
+  { proc: 'Code.exe', title: '', app: 'VS Code', cat: '开发' },
+  { proc: 'idea64.exe', title: '', app: 'IntelliJ IDEA', cat: '开发' },
+  { proc: 'WindowsTerminal.exe', title: '', app: 'Windows Terminal', cat: '开发' },
+  { proc: 'wemeetapp.exe', title: '', app: '腾讯会议', cat: '沟通' },
+  { proc: 'DingTalk.exe', title: '', app: '钉钉', cat: '沟通' },
+  { proc: 'Feishu.exe', title: '', app: '飞书', cat: '沟通' },
+  { proc: 'WeChat.exe', title: '', app: '微信', cat: '沟通' },
+  { proc: 'chrome.exe', title: 'GitHub', app: 'GitHub', cat: '开发' },
+  { proc: 'chrome.exe', title: '', app: 'Chrome', cat: '浏览器' },
+  { proc: 'msedge.exe', title: '', app: 'Edge', cat: '浏览器' },
+  { proc: 'WINWORD.EXE', title: '', app: 'Word', cat: '办公' },
+  { proc: 'EXCEL.EXE', title: '', app: 'Excel', cat: '办公' },
+  { proc: 'POWERPNT.EXE', title: '', app: 'PowerPoint', cat: '办公' },
+  { proc: 'Obsidian.exe', title: '', app: 'Obsidian', cat: '学习' },
+  { proc: 'Figma.exe', title: '', app: 'Figma', cat: '设计' },
+  { proc: 'Photoshop.exe', title: '', app: 'Photoshop', cat: '设计' },
+  { proc: 'JianyingPro.exe', title: '', app: '剪映', cat: '设计' },
+  { proc: 'cloudmusic.exe', title: '', app: '网易云音乐', cat: '娱乐' },
+  { proc: 'Steam.exe', title: '', app: 'Steam', cat: '娱乐' },
+  { proc: 'bilibili.exe', title: '', app: '哔哩哔哩', cat: '娱乐' },
+  { proc: 'explorer.exe', title: '', app: '文件资源管理器', cat: '系统' },
+  { proc: '', title: '原神', app: '原神', cat: '游戏' },
+];
+
+// 保存原始示意数据：规则变化时从原始数据重新归类，不累积修改
+const BASE_DAY = JSON.parse(JSON.stringify(DAY));
+const BASE_WEEK = JSON.parse(JSON.stringify(WEEK));
+const BASE_MONTH = JSON.parse(JSON.stringify(MONTH));
+
+// ───────────────────────── 规则匹配引擎 ─────────────────────────
+function matchRule(rule, app) {
+  const p = (rule.proc || '').trim().toLowerCase();
+  const t = (rule.title || '').trim().toLowerCase();
+  if (!p && !t) return false;
+  if (p && (app.process || '').toLowerCase() !== p) return false;
+  if (t) {
+    const titles = (app.titles || []).join('\n').toLowerCase();
+    if (!titles.includes(t)) return false;
+  }
+  return true;
+}
+
+function mapApps(baseApps) {
+  return baseApps.map(a => {
+    const hit = RULES.find(r => matchRule(r, a));
+    if (hit) return { ...a, name: (hit.app || '').trim() || a.name, category: hit.cat || '其他' };
+    // 无规则命中：有进程名显示进程名本身、类别其他；没有进程名显示未知
+    if (!a.process) return { ...a, name: '未知', category: '未知' };
+    return { ...a, name: a.process, category: '其他' };
+  });
+}
+
+function recomputeAll() {
+  for (const [target, base] of [[DAY, BASE_DAY], [WEEK, BASE_WEEK], [MONTH, BASE_MONTH]]) {
+    const mapped = mapApps(base.apps);
+    target.apps = mapped;
+    target.days = base.days;
+    target.trend = base.trend;
+    if (base.timeline) {
+      const byName = {};
+      base.apps.forEach((a, i) => { byName[a.name] = mapped[i]; });
+      target.timeline = base.timeline.map(seg => {
+        const m = byName[seg.app];
+        return m ? { ...seg, app: m.name, cat: m.category } : seg;
+      });
+    }
+  }
+  buildDayShots();
+}
+
+// ───────────────────────── 截图与 OCR 示意数据 ─────────────────────────
+const OCR_BY_APP = {
+  'VS Code': 'foreground.rs - screen-snapshot\nfn sample_foreground() -> Option<ForegroundInfo>\nGetForegroundWindow\nQueryFullProcessImageNameW\nDUPLICATE_MAD_THRESHOLD = 2.0',
+  'IntelliJ IDEA': 'UsageService.java\npublic List<UsageSummary> query(LocalDate day)\nimport java.time.LocalDate;',
+  'Windows Terminal': 'PS D:\\Proj\\screen-snapshot> cargo check\nCompiling screen-snapshot v0.1.0\nFinished `dev` profile in 3.42s',
+  '腾讯会议': '产品周会\n会议号 823 114 509\n正在共享屏幕\n参会成员 (8)',
+  '钉钉': '钉钉\n产品研发群 (12)\n[消息] 今天下午评审使用统计方案',
+  '飞书': '飞书 - 产品研发群\n文档：使用统计方案 v2\n评论 3',
+  '微信': '微信\n文件传输助手\n[图片] window_logs 目录结构',
+  'Chrome': 'GetForegroundWindow function (winuser.h)\nRetrieves a handle to the foreground window.\nWin32 apps - Microsoft Learn',
+  'Edge': 'Windows 11 SDK 组件列表\nMicrosoft.VisualStudio.Component.Windows11SDK.26100\nVisual Studio 2026',
+  'Word': '使用统计方案.docx - Word\n4.1 数据采集\n每次采样一行，按天写入 CSV',
+  'Excel': '使用统计-排期.xlsx - Excel\nPhase 1 采集与存储 | 0.5 天\nPhase 2 统计后端 | 0.5 天',
+  'PowerPoint': 'Q4 产品评审.pptx\n第 3 页 / 共 18 页\n使用统计功能规划',
+  'Obsidian': 'Win32 窗口采样笔记\n- GetForegroundWindow\n- Toolhelp32Snapshot 兜底',
+  'Figma': 'Screen Snap 使用统计\nFrame / Desktop 1280×800\n应用排行 · 类别占比',
+  'Photoshop': 'banner-2026.psd @ 50% (RGB/8)\n图层 12 · 1280 × 720',
+  '剪映': '剪映专业版\n时间线 00:00:42 / 01:30\n导出 1080P',
+  '网易云音乐': '网易云音乐\n正在播放：Night Drive\n02:14 / 04:05',
+  'Steam': 'Steam\n库 / 游戏 / 原神\n开始游戏',
+  '哔哩哔哩': '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili\n【Rust 实战】Tauri 2 桌面应用开发\n12.4 万播放',
+  '原神': '原神\n任务：前往璃月港\n冒险等阶 58',
+  '文件资源管理器': 'window_logs\n2026-12-18.csv  1.9 MB\n2026-12-19.csv  2.1 MB',
+  '未知': '管理员: Windows PowerShell\nPS C:\\Windows\\system32> Get-Process',
+};
+
+function ocrFor(app, title) {
+  if (OCR_BY_APP[app]) return OCR_BY_APP[app];
+  return title || app || '（无 OCR 文字）';
+}
+function hexToRgba(hex, a) {
+  const h = (hex || '#94a3b8').replace('#', '');
+  const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+  const n = parseInt(full, 16);
+  return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+}
+
+// 根据当天时间线生成示意截图（每段 1~4 张，时间落在该段内）
+function buildDayShots() {
+  const shots = [];
+  DAY.timeline.forEach((seg, si) => {
+    const dur = seg.e - seg.s;
+    const n = Math.min(4, Math.max(1, Math.round(dur / 14)));
+    const app = DAY.apps.find(a => a.name === seg.app) || {};
+    for (let i = 0; i < n; i++) {
+      const minute = seg.s + 1 + Math.round((dur - 2) * (i + 0.5) / n);
+      const sec = ((si * 17 + i * 23) % 50) + 5;
+      const ms = String(((si * 37 + i * 113) % 900) + 50).padStart(3, '0');
+      const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+      const mm = String(minute % 60).padStart(2, '0');
+      const ss = String(sec).padStart(2, '0');
+      shots.push({
+        segIndex: si,
+        minute: minute + sec / 60,
+        timeLabel: hh + ':' + mm + ':' + ss,
+        fileLabel: hh + '-' + mm + '-' + ss + '-' + ms + '.jpg',
+        app: seg.app, cat: seg.cat, title: seg.title,
+        process: app.process || '',
+        ocr: ocrFor(seg.app, seg.title),
+      });
+    }
+  });
+  shots.sort((a, b) => a.minute - b.minute);
+  shots.forEach((s, i) => { s.key = 'd' + i; });
+  DAY.shots = shots;
+}
+
+// 周/月视图：为应用合成 3 张示意截图
+function synthShots(app) {
+  const times = state.range === 'week'
+    ? ['周一 09:42:18', '周三 15:07:33', '周六 10:24:51']
+    : ['12-03 10:15:27', '12-09 14:38:05', '12-17 16:02:44'];
+  return times.map((tl, i) => ({
+    key: 's' + i, timeLabel: tl,
+    fileLabel: tl.replace(/[ :]/g, '-') + '-120.jpg',
+    app: app.name, cat: app.category,
+    title: (app.titles && app.titles[0]) || app.name,
+    process: app.process || '',
+    ocr: ocrFor(app.name, (app.titles && app.titles[0]) || app.name),
+  }));
+}
+function shotsForApp(appName) {
+  if (state.range === 'day') return (DAY.shots || []).filter(s => s.app === appName);
+  const base = state.range === 'week' ? WEEK : MONTH;
+  const app = base.apps.find(a => a.name === appName);
+  return app ? synthShots(app) : [];
+}
+
+function miniShotHtml(sh) {
+  const c = colorOf(sh.cat);
+  return `<div class="mini-screen" style="background:linear-gradient(135deg, ${c} 0%, #1e293b 130%)">
+    <div class="mb"><i></i><i></i><i></i></div>
+    <div class="ml" style="width:72%"></div>
+    <div class="ml" style="width:52%;opacity:.75"></div>
+    <div class="ml" style="width:62%;opacity:.55"></div>
+  </div>`;
+}
+function bigShotHtml(sh) {
+  const c = colorOf(sh.cat);
+  const lines = sh.ocr.split('\n').slice(0, 8);
+  const side = lines.slice(0, 4).map((_, i) =>
+    `<i style="width:${[78, 56, 66, 42][i] || 60}%;background:${i === 0 ? c : 'rgba(148,163,184,.35)'}"></i>`).join('');
+  return `<div class="big-shot">
+    <div class="bs-bar">
+      <span class="dots"><i></i><i></i><i></i></span>
+      <span class="bs-title">${esc(sh.title || sh.app)}</span>
+    </div>
+    <div class="bs-body" style="background:linear-gradient(135deg, ${hexToRgba(c, .12)} 0%, #f8fafc 70%)">
+      <div class="bs-side">${side}</div>
+      <div class="bs-main"><div class="bs-text">${esc(sh.ocr)}</div></div>
+      <span class="bs-stamp">${esc(sh.timeLabel)}</span>
+    </div>
+  </div>`;
+}
+
+// ───────────────────────── 截图灯箱（与历史页共用的同一套样式） ─────────────────────────
+let lb = { shots: [], idx: 0, label: '' };
+
+function openLightbox(shots, idx, label) {
+  if (!shots || !shots.length) { showToast('该时段没有截图'); return; }
+  lb.shots = shots;
+  lb.idx = Math.max(0, Math.min(shots.length - 1, idx || 0));
+  lb.label = label || '';
+  document.getElementById('lbOverlay').classList.add('show');
+  renderLightbox();
+}
+function closeLightbox() {
+  document.getElementById('lbOverlay').classList.remove('show');
+}
+function lbStep(dir) {
+  const n = lb.idx + dir;
+  if (n < 0 || n >= lb.shots.length) return;
+  lb.idx = n;
+  renderLightbox();
+}
+function lbGoto(i) {
+  if (i < 0 || i >= lb.shots.length) return;
+  lb.idx = i;
+  renderLightbox();
+}
+
+function renderLightbox() {
+  const sh = lb.shots[lb.idx];
+  if (!sh) return;
+  const c = colorOf(sh.cat);
+  document.getElementById('lbDot').style.background = c;
+  document.getElementById('lbFile').textContent = sh.fileLabel || (sh.timeLabel + '.jpg');
+  document.getElementById('lbShot').innerHTML = bigShotHtml(sh);
+  document.getElementById('lbCounter').textContent = (lb.idx + 1) + ' / ' + lb.shots.length;
+  document.getElementById('lbPrev').disabled = lb.idx === 0;
+  document.getElementById('lbNext').disabled = lb.idx === lb.shots.length - 1;
+  document.getElementById('lbMeta').innerHTML =
+    `<span class="rank-dot" style="background:${c}"></span><b>${esc(sh.app)}</b>` +
+    `<span class="rank-cat">${esc(sh.cat)}</span>` +
+    `<span style="margin-left:auto">${esc(sh.timeLabel)}</span>`;
+
+  // 窗口进程 / 标题：传入就显示，不传入整块隐藏（历史页打开时不传，就不显示）
+  const winEl = document.getElementById('lbWin');
+  const rows = [];
+  if (sh.process) rows.push(`<div class="wrow"><span class="wk">进程</span><span class="wv">${esc(sh.process)}</span></div>`);
+  if (sh.title) rows.push(`<div class="wrow"><span class="wk">窗口标题</span><span class="wv">${esc(sh.title)}</span></div>`);
+  if (rows.length) {
+    winEl.style.display = '';
+    winEl.innerHTML = `<div class="sec">窗口信息</div>${rows.join('')}`;
+  } else {
+    winEl.style.display = 'none';
+    winEl.innerHTML = '';
+  }
+
+  document.getElementById('lbOcr').textContent = sh.ocr;
+  document.getElementById('lbCopy').textContent = '复制文字';
+  document.getElementById('lbFilm').innerHTML = lb.shots.map((s, i) => `
+    <button class="film-item ${i === lb.idx ? 'active' : ''}" onclick="lbGoto(${i})" title="${esc(s.timeLabel + ' · ' + s.app)}">
+      ${miniShotHtml(s)}
+      <div class="ft">${esc(s.timeLabel.slice(0, 8))}</div>
+    </button>`).join('');
+}
+
+function lbCopyOcr() {
+  const text = (lb.shots[lb.idx] && lb.shots[lb.idx].ocr) || '';
+  const done = () => {
+    const btn = document.getElementById('lbCopy');
+    btn.textContent = '已复制';
+    setTimeout(() => { btn.textContent = '复制文字'; }, 1400);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => { fallbackCopy(text); done(); });
+  } else { fallbackCopy(text); done(); }
+}
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy');
+    document.body.removeChild(ta);
+  } catch (e) { /* ignore */ }
+}
+
+function openAppShot(appName, idx) {
+  openLightbox(shotsForApp(appName), idx, appName);
+}
+
+document.addEventListener('keydown', (e) => {
+  const open = document.getElementById('lbOverlay').classList.contains('show');
+  if (!open) return;
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowLeft') lbStep(-1);
+  else if (e.key === 'ArrowRight') lbStep(1);
+});
+
+// ───────────────────────── 工具函数 ─────────────────────────
+function fmtDur(sec, short) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (short) {
+    if (h > 0) return h + 'h ' + (m > 0 ? m + 'm' : '');
+    if (m > 0) return m + 'm';
+    return sec + 's';
+  }
+  if (h > 0) return h + ' 小时 ' + (m > 0 ? m + ' 分' : '');
+  if (m > 0) return m + ' 分钟';
+  return sec + ' 秒';
+}
+function fmtHM(min) {
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const EXTRA_COLORS = {};
+const PALETTE = ['#0ea5e9', '#14b8a6', '#f97316', '#a855f7', '#84cc16', '#e11d48', '#0d9488', '#d97706'];
+let paletteIdx = 0;
+function nextPaletteColor() { const c = PALETTE[paletteIdx % PALETTE.length]; paletteIdx++; return c; }
+function colorOf(cat) { return CAT_COLORS[cat] || EXTRA_COLORS[cat] || '#94a3b8'; }
+
+// 热力图伪随机（固定种子，保证每次渲染一致）
+function heatValue(dayIdx, hour, range) {
+  const workday = dayIdx < 5;
+  let base = 0;
+  if (workday) {
+    if (hour >= 9 && hour <= 11) base = 0.72;
+    else if (hour >= 14 && hour <= 17) base = 0.78;
+    else if (hour === 12 || hour === 13) base = 0.22;
+    else if (hour >= 19 && hour <= 22) base = 0.3;
+    else if (hour >= 8 && hour < 9) base = 0.2;
+    else base = 0.04;
+  } else {
+    if (hour >= 10 && hour <= 12) base = 0.32;
+    else if (hour >= 14 && hour <= 17) base = 0.38;
+    else if (hour >= 19 && hour <= 23) base = 0.46;
+    else base = 0.06;
+  }
+  const seed = (dayIdx * 31 + hour * 17 + (range === 'month' ? 7 : 0)) % 13;
+  const jitter = 0.55 + (seed / 12) * 0.6;
+  let v = base * jitter;
+  if (range === 'month') v = Math.min(1, v * 1.15);
+  return Math.max(0, Math.min(1, v));
+}
+
+// ───────────────────────── 状态 ─────────────────────────
+const TODAY = '2026-12-19';
+let state = { range: 'day', anchor: TODAY };
+let openRows = new Set();
+
+function anchorDate() {
+  const [y, m, d] = state.anchor.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function toISO(dt) {
+  const y = dt.getFullYear(), m = String(dt.getMonth() + 1).padStart(2, '0'), d = String(dt.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
+}
+function shiftDate(dir) {
+  const dt = anchorDate();
+  if (state.range === 'day') dt.setDate(dt.getDate() + dir);
+  else if (state.range === 'week') dt.setDate(dt.getDate() + dir * 7);
+  else dt.setMonth(dt.getMonth() + dir);
+  state.anchor = toISO(dt);
+  render();
+}
+function goToday() { state.anchor = TODAY; render(); }
+
+// ───────────────────────── 渲染 ─────────────────────────
+function currentData() {
+  if (state.range === 'day') return DAY;
+  if (state.range === 'week') return WEEK;
+  return MONTH;
+}
+
+function updateDateLabel() {
+  const el = document.getElementById('dateLabel');
+  const dt = anchorDate();
+  if (state.range === 'day') {
+    el.textContent = state.anchor;
+  } else if (state.range === 'week') {
+    const dow = (dt.getDay() + 6) % 7; // 周一=0
+    const mon = new Date(dt); mon.setDate(dt.getDate() - dow);
+    const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+    el.textContent = toISO(mon) + ' — ' + toISO(sun);
+  } else {
+    el.textContent = dt.getFullYear() + ' 年 ' + (dt.getMonth() + 1) + ' 月';
+  }
+}
+
+function renderStats(data) {
+  const total = data.apps.reduce((a, b) => a + b.seconds, 0);
+  const unknown = data.apps.filter(a => a.category === '未知').reduce((a, b) => a + b.seconds, 0);
+  const top = data.apps[0];
+  const cards = [];
+
+  if (state.range === 'day') {
+    cards.push({
+      k: '记录总时长', v: fmtDur(total), d: '共 ' + data.apps.length + ' 个应用', icon: 'clock'
+    });
+    cards.push({
+      k: '截图数量', v: (data.shots ? data.shots.length : 0) + '<small>张</small>',
+      d: '可在时间线打点查看', icon: 'shot'
+    });
+    cards.push({
+      k: '最常用应用', v: esc(top.name), d: '占比 <b>' + (top.seconds / total * 100).toFixed(1) + '%</b>', icon: 'star'
+    });
+    cards.push({
+      k: '未识别占比', v: (unknown / total * 100).toFixed(1) + '<small>%</small>', d: '可补充标题规则兜底', icon: 'help'
+    });
+  } else if (state.range === 'week') {
+    cards.push({
+      k: '记录总时长', v: fmtDur(total), d: '本周共 ' + data.days + ' 天有记录', icon: 'clock'
+    });
+    cards.push({
+      k: '日均时长', v: fmtDur(total / data.days), d: '按有记录天数计算', icon: 'avg'
+    });
+    cards.push({
+      k: '最常用应用', v: esc(top.name), d: '占比 <b>' + (top.seconds / total * 100).toFixed(1) + '%</b>', icon: 'star'
+    });
+    cards.push({
+      k: '未识别占比', v: (unknown / total * 100).toFixed(1) + '<small>%</small>', d: '较上周下降 <b>0.4%</b>', icon: 'help'
+    });
+  } else {
+    cards.push({
+      k: '记录总时长', v: fmtDur(total), d: '本月共 ' + data.days + ' 天有记录', icon: 'clock'
+    });
+    cards.push({
+      k: '日均时长', v: fmtDur(total / data.days), d: '按有记录天数计算', icon: 'avg'
+    });
+    cards.push({
+      k: '最常用应用', v: esc(top.name), d: '占比 <b>' + (top.seconds / total * 100).toFixed(1) + '%</b>', icon: 'star'
+    });
+    cards.push({
+      k: '未识别占比', v: (unknown / total * 100).toFixed(1) + '<small>%</small>', d: '可补充标题规则兜底', icon: 'help'
+    });
+  }
+
+  const icons = {
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    shot: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M21 15l-5-5L5 19"/><circle cx="8.5" cy="10" r="1.5"/>',
+    star: '<path d="M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1L3.2 9.4l6.1-.9L12 3z"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 115 .5c0 1.5-2.5 2-2.5 3.5"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>',
+    avg: '<path d="M4 19h16M7 16V9m5 7V5m5 11v-5"/>',
+  };
+
+  document.getElementById('statGrid').innerHTML = cards.map(c => `
+    <div class="card stat">
+      <span class="accent"></span>
+      <div class="k">
+        <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">${icons[c.icon]}</svg>
+        ${c.k}
+      </div>
+      <div class="v">${c.v}</div>
+      <div class="d">${c.d}</div>
+    </div>`).join('');
+}
+
+function renderRank(data) {
+  const total = data.apps.reduce((a, b) => a + b.seconds, 0);
+  const max = data.apps[0].seconds;
+  document.getElementById('rankSub').textContent = '共 ' + data.apps.length + ' 个应用 · 点击行展开明细';
+
+  const rows = data.apps.map((a, i) => {
+    const pct = a.seconds / total * 100;
+    const w = Math.max(1.5, a.seconds / max * 100);
+    const isOpen = openRows.has(state.range + ':' + a.name);
+    const titles = a.titles && a.titles.length
+      ? '最近窗口标题：' + a.titles.map(t => '<b>' + esc(t) + '</b>').join('、')
+      : '无窗口标题记录';
+    const shots = shotsForApp(a.name);
+    const stripHtml = shots.length
+      ? `<div class="dt-label">相关截图（${shots.length} 张）· 点击查看大图</div>
+         <div class="rank-shots">
+           <div class="rank-shots-scroll">
+             ${shots.map((sh, si) => `
+               <button class="mini-shot" data-app="${esc(a.name)}" title="${esc(sh.timeLabel + ' · ' + sh.title)}"
+                 onclick="openAppShot(this.dataset.app, ${si})">
+                 ${miniShotHtml(sh)}
+                 <div class="mt"><span>${esc(sh.timeLabel.slice(0, 8))}</span><em>${state.range === 'day' ? '当天' : '示意'}</em></div>
+               </button>`).join('')}
+           </div>
+         </div>`
+      : `<div class="dt-label">该应用暂无截图</div>`;
+    return `
+      <div class="rank-row ${isOpen ? 'open' : ''}" data-key="${esc(state.range + ':' + a.name)}" onclick="toggleRow(this, event)">
+        <div class="rank-head">
+          <span class="rank-idx">${i + 1}</span>
+          <span class="rank-dot" style="background:${colorOf(a.category)}"></span>
+          <span class="rank-name">${esc(a.name)}</span>
+          <span class="rank-proc">${a.process ? esc(a.process) : '进程名不可用'}</span>
+          <span class="rank-cat">${esc(a.category)}</span>
+          <span class="rank-time">${fmtDur(a.seconds)}</span>
+          <span class="rank-pct">${pct.toFixed(1)}%</span>
+        </div>
+        <div class="rank-bar-wrap"><div class="rank-bar" data-w="${w}" style="background:${colorOf(a.category)}"></div></div>
+        <div class="rank-detail" onclick="event.stopPropagation()">
+          ${titles}<br/>
+          进程 <b>${a.process ? esc(a.process) : '不可用'}</b>
+          ${stripHtml}
+        </div>
+      </div>`;
+  }).join('');
+
+  document.getElementById('rankList').innerHTML = rows;
+  requestAnimationFrame(() => {
+    document.querySelectorAll('#rankList .rank-bar').forEach(el => { el.style.width = el.dataset.w + '%'; });
+  });
+}
+
+// 展开/收起明细只切换当前行的 class，不重绘整个列表，避免进度条重新播放动画
+function toggleRow(el, e) {
+  // 在明细区里点选/拖动复制文字时不收起；刚拖选过文字（有选区）也不触发收起
+  if (e && e.target.closest && e.target.closest('.rank-detail')) return;
+  const sel = window.getSelection ? window.getSelection().toString().trim() : '';
+  if (sel) return;
+  const key = el.dataset.key;
+  const wasOpen = openRows.has(key);
+  if (wasOpen) openRows.delete(key); else openRows.add(key);
+  el.classList.toggle('open', !wasOpen);
+}
+
+function renderDonut(data) {
+  const total = data.apps.reduce((a, b) => a + b.seconds, 0);
+  const byCat = {};
+  for (const a of data.apps) byCat[a.category] = (byCat[a.category] || 0) + a.seconds;
+  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+
+  const r = 15.9155;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = cats.map(([cat, sec]) => {
+    const frac = sec / total;
+    const len = frac * circ;
+    const el = `<circle r="${r}" cx="21" cy="21" fill="transparent"
+      stroke="${colorOf(cat)}" stroke-width="5.5"
+      stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-offset}"
+      style="transition: stroke-dasharray .5s ease, stroke-dashoffset .5s ease"></circle>`;
+    offset += len;
+    return el;
+  }).join('');
+
+  document.getElementById('donutSvg').innerHTML =
+    `<circle r="${r}" cx="21" cy="21" fill="transparent" stroke="#f1f5f9" stroke-width="5.5"></circle>${arcs}`;
+  document.getElementById('donutTotal').textContent = fmtDur(total, true);
+
+  document.getElementById('legend').innerHTML = cats.map(([cat, sec]) => `
+    <div class="li">
+      <span class="dot" style="background:${colorOf(cat)}"></span>
+      <span class="nm">${esc(cat)}</span>
+      <span class="tm">${fmtDur(sec)}</span>
+      <span class="pc">${(sec / total * 100).toFixed(1)}%</span>
+    </div>`).join('');
+}
+
+function renderTimeline() {
+  const track = document.getElementById('tlTrack');
+  const hours = document.getElementById('tlHours');
+  const legend = document.getElementById('tlLegend');
+  const segs = DAY.timeline;
+
+  let html = '<div class="tl-grid">';
+  for (let h = 1; h < 24; h++) html += `<i style="left:${(h / 24 * 100).toFixed(4)}%"></i>`;
+  html += '</div>';
+
+  // 未记录区间（背景斜纹）：0:00 到第一段、段间空隙、最后一段到 24:00
+  let cursor = 0;
+  segs.forEach((seg, idx) => {
+    if (seg.s > cursor) {
+      const l = cursor / 1440 * 100, w = (seg.s - cursor) / 1440 * 100;
+      html += `<div class="tl-gap" style="left:${l}%;width:${w}%" data-tip='{"type":"gap","s":${cursor},"e":${seg.s}}'></div>`;
+    }
+    const l = seg.s / 1440 * 100, w = (seg.e - seg.s) / 1440 * 100;
+    const shots = (DAY.shots || []).filter(sh => sh.segIndex === idx);
+    const tip = JSON.stringify({ type: 'seg', ...seg, shots: shots.length });
+    const marks = shots.map(sh => {
+      // 打点相对所在色块定位（色块宽度只覆盖该时段）
+      const left = ((sh.minute - seg.s) / (seg.e - seg.s) * 100).toFixed(3);
+      return `<i class="tl-shot" style="left:${left}%" data-key="${sh.key}"
+        data-tip='${JSON.stringify({ type: 'shotmark', time: sh.timeLabel, app: sh.app })}'></i>`;
+    }).join('');
+    html += `<div class="tl-seg" data-seg="${idx}" style="left:${l}%;width:${w}%;background:${colorOf(seg.cat)}"
+      data-tip='${tip}'>${marks}</div>`;
+    cursor = seg.e;
+  });
+  if (cursor < 1440) {
+    html += `<div class="tl-gap" style="left:${cursor / 1440 * 100}%;width:${(1440 - cursor) / 1440 * 100}%" data-tip='{"type":"gap","s":${cursor},"e":1440}'></div>`;
+  }
+  track.innerHTML = html;
+
+  hours.innerHTML = [0, 3, 6, 9, 12, 15, 18, 21, 24].map(h =>
+    `<span style="left:${(h / 24 * 100).toFixed(4)}%">${h}:00</span>`).join('');
+
+  const usedCats = [...new Set(segs.map(s => s.cat))];
+  legend.innerHTML = usedCats.map(c =>
+    `<span><i style="background:${colorOf(c)}"></i>${esc(c)}</span>`).join('') +
+    `<span><i style="background:repeating-linear-gradient(135deg,#f1f5f9 0 3px,#cbd5e1 3px 4px)"></i>未记录</span>` +
+    `<span class="tl-shot-legend"><i></i>截图打点（点击查看）</span>`;
+}
+
+function renderTrend(data) {
+  const trendEl = document.getElementById('trend');
+  let items = data.trend;
+  if (!items) {
+    // 月视图：30 天（12-01 ~ 12-30），工作日高、周末低，今天（19 号）为最后高亮
+    items = [];
+    for (let d = 1; d <= 30; d++) {
+      const dt = new Date(2026, 11, d);
+      const dow = dt.getDay();
+      const weekend = dow === 0 || dow === 6;
+      const seed = (d * 37) % 11;
+      let v;
+      if (d === 19) v = 470;
+      else if (d > 19) v = 0;
+      else v = Math.round((weekend ? 180 + seed * 9 : 360 + seed * 13));
+      items.push({ label: d + '日', value: v, today: d === 19 });
+    }
+  }
+  const max = Math.max(...items.map(i => i.value), 1);
+  trendEl.innerHTML = items.map(i => `
+    <div class="col ${i.today ? 'today' : ''}">
+      <div class="bar-area">
+        <div class="bar" style="height:${i.value > 0 ? Math.max(2, i.value / max * 100) : 0}%"
+          data-tip='${JSON.stringify({ type: 'trend', label: i.label, value: i.value })}'></div>
+      </div>
+      <div class="lbl">${state.range === 'month' ? (i.today || i.label === '1日' || i.label === '10日' || i.label === '20日' ? i.label : '') : i.label}</div>
+    </div>`).join('');
+
+  document.getElementById('trendTitle').textContent = state.range === 'week' ? '本周每日使用时长' : '本月每日使用时长';
+  document.getElementById('trendSub').textContent = state.range === 'week' ? '单位：小时 · 悬停查看' : '单位：小时 · 悬停查看（20 日之后为示意占位）';
+}
+
+function renderHeat() {
+  const range = state.range;
+  const grid = document.getElementById('heat');
+  const dayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  let html = '<div class="hlabel"></div>';
+  for (let h = 0; h < 24; h++) {
+    html += `<div class="htick">${h % 3 === 0 ? h : ''}</div>`;
+  }
+  for (let d = 0; d < 7; d++) {
+    html += `<div class="hlabel">${dayNames[d]}</div>`;
+    for (let h = 0; h < 24; h++) {
+      const v = heatValue(d, h, range);
+      const alpha = v === 0 ? 0 : (0.12 + v * 0.82).toFixed(2);
+      const bg = v === 0 ? '#f1f5f9' : `rgba(40,85,156,${alpha})`;
+      const mins = Math.round(v * (range === 'month' ? 110 : 48));
+      html += `<div class="hcell" style="background:${bg}" data-tip='${JSON.stringify({ type: 'heat', day: dayNames[d], hour: h, mins })}'></div>`;
+    }
+  }
+  grid.innerHTML = html;
+  document.getElementById('heatSub').textContent = range === 'week' ? '本周 · 颜色越深表示该时段累计使用越久' : '本月 · 颜色越深表示该时段累计使用越久';
+}
+
+function render(animate) {
+  const data = currentData();
+  updateDateLabel();
+
+  document.getElementById('timelineCard').style.display = state.range === 'day' ? '' : 'none';
+  document.getElementById('trendCard').style.display = state.range === 'day' ? 'none' : '';
+  document.getElementById('heatCard').style.display = state.range === 'day' ? 'none' : '';
+
+  renderStats(data);
+  renderRank(data);
+  renderDonut(data);
+  if (state.range === 'day') renderTimeline();
+  else { renderTrend(data); renderHeat(); }
+}
+
+// ───────────────────────── 规则抽屉（可编辑） ─────────────────────────
+let draft = { categories: [], rules: [] };
+
+function openDrawer() {
+  draft = {
+    categories: Object.keys(CAT_COLORS).filter(c => c !== '未知'),
+    rules: RULES.map(r => ({ ...r })),
+  };
+  clearDrawerError();
+  renderDrawer();
+  document.getElementById('overlay').classList.add('show');
+  document.getElementById('drawer').classList.add('show');
+}
+function closeDrawer() {
+  document.getElementById('overlay').classList.remove('show');
+  document.getElementById('drawer').classList.remove('show');
+}
+
+function showDrawerError(msg) {
+  const el = document.getElementById('drawerError');
+  el.textContent = msg;
+  el.classList.add('show');
+}
+function clearDrawerError() {
+  const el = document.getElementById('drawerError');
+  if (el) el.classList.remove('show');
+}
+
+function renderDrawer() {
+  // 类别 chips
+  document.getElementById('catChips').innerHTML = draft.categories.map(c => {
+    const reserved = c === '其他' || c === '未知';
+    return `<span class="cat-chip">
+      <i style="background:${colorOf(c)}"></i>${esc(c)}
+      ${reserved ? '' : `<button title="删除类别" data-cat="${esc(c)}" onclick="removeCategory(this.dataset.cat)">×</button>`}
+    </span>`;
+  }).join('');
+
+  // 规则列表
+  const catList = [...draft.categories];
+  if (!catList.includes('其他')) catList.push('其他');
+
+  document.getElementById('ruleList').innerHTML = draft.rules.map((r, i) => {
+    const cats = [...catList];
+    if (r.cat && !cats.includes(r.cat)) cats.push(r.cat);
+    const options = cats.map(c =>
+      `<option value="${esc(c)}" ${c === (r.cat || '其他') ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    const cond = (r.proc || r.title) ? '匹配条件' : '新规则：进程名或标题至少填一个';
+    return `
+      <div class="rule-edit">
+        <div class="re-head">
+          <span class="re-idx">#${i + 1}</span>
+          <span style="font-size:10.5px;color:var(--slate-400)">${cond}</span>
+          <span class="re-actions">
+            <button class="icon-btn" title="上移" ${i === 0 ? 'disabled' : ''} onclick="moveRule(${i}, -1)">↑</button>
+            <button class="icon-btn" title="下移" ${i === draft.rules.length - 1 ? 'disabled' : ''} onclick="moveRule(${i}, 1)">↓</button>
+            <button class="icon-btn del" title="删除规则" onclick="removeRule(${i})">✕</button>
+          </span>
+        </div>
+        <div class="re-grid">
+          <div class="re-field">
+            <label>进程名（精确匹配，可留空）</label>
+            <input class="inp" value="${esc(r.proc)}" placeholder="如 Code.exe"
+              oninput="draftRule(${i}, 'proc', this.value)" />
+          </div>
+          <div class="re-field">
+            <label>标题包含（子串匹配，可留空）</label>
+            <input class="inp" value="${esc(r.title)}" placeholder="如 原神"
+              oninput="draftRule(${i}, 'title', this.value)" />
+          </div>
+          <div class="re-field">
+            <label>应用显示名</label>
+            <input class="inp" value="${esc(r.app)}" placeholder="如 VS Code"
+              oninput="draftRule(${i}, 'app', this.value)" />
+          </div>
+          <div class="re-field">
+            <label>类别</label>
+            <select class="inp" onchange="draftRule(${i}, 'cat', this.value)">${options}</select>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function draftRule(i, field, value) {
+  if (!draft.rules[i]) return;
+  draft.rules[i][field] = value;
+  clearDrawerError();
+}
+
+function addRule() {
+  draft.rules.push({ proc: '', title: '', app: '', cat: draft.categories[0] || '其他' });
+  clearDrawerError();
+  renderDrawer();
+  const items = document.querySelectorAll('#ruleList .rule-edit');
+  const last = items[items.length - 1];
+  if (last) {
+    last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const input = last.querySelector('input');
+    if (input) input.focus();
+  }
+}
+
+function removeRule(i) {
+  draft.rules.splice(i, 1);
+  clearDrawerError();
+  renderDrawer();
+}
+
+function moveRule(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= draft.rules.length) return;
+  [draft.rules[i], draft.rules[j]] = [draft.rules[j], draft.rules[i]];
+  clearDrawerError();
+  renderDrawer();
+}
+
+function addCategory() {
+  const input = document.getElementById('newCatInput');
+  const name = input.value.trim();
+  if (!name) return;
+  if (name === '未知' || name === '其他') { showDrawerError('「其他」「未知」为保留类别'); return; }
+  if (draft.categories.includes(name)) { showDrawerError('类别「' + name + '」已存在'); return; }
+  draft.categories.push(name);
+  if (!CAT_COLORS[name]) EXTRA_COLORS[name] = nextPaletteColor();
+  input.value = '';
+  clearDrawerError();
+  renderDrawer();
+}
+
+function removeCategory(name) {
+  if (name === '其他' || name === '未知') return;
+  draft.categories = draft.categories.filter(c => c !== name);
+  clearDrawerError();
+  renderDrawer();
+}
+
+function saveDrawer() {
+  const cleaned = [];
+  for (let i = 0; i < draft.rules.length; i++) {
+    const r = draft.rules[i];
+    const proc = (r.proc || '').trim();
+    const title = (r.title || '').trim();
+    const app = (r.app || '').trim();
+    if (!proc && !title) continue; // 两个条件都为空的规则忽略
+    if (!app) {
+      showDrawerError('第 ' + (i + 1) + ' 条规则缺少「应用显示名」');
+      return;
+    }
+    cleaned.push({ proc, title, app, cat: r.cat || '其他' });
+  }
+  RULES.length = 0;
+  RULES.push(...cleaned);
+  draft.categories.forEach(c => { if (!CAT_COLORS[c] && !EXTRA_COLORS[c]) EXTRA_COLORS[c] = nextPaletteColor(); });
+  recomputeAll();
+  render();
+  closeDrawer();
+  showToast('规则已保存，统计已刷新');
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+// ───────────────────────── Tooltip ─────────────────────────
+const tip = document.getElementById('tip');
+function showTip(html, x, y) {
+  tip.innerHTML = html;
+  tip.classList.add('show');
+  moveTip(x, y);
+}
+function moveTip(x, y) {
+  const pad = 12;
+  const rect = tip.getBoundingClientRect();
+  let left = x + pad, top = y - rect.height - pad;
+  if (left + rect.width > window.innerWidth - 8) left = x - rect.width - pad;
+  if (top < 8) top = y + pad + 8;
+  tip.style.left = Math.max(8, left) + 'px';
+  tip.style.top = top + 'px';
+}
+function hideTip() { tip.classList.remove('show'); }
+
+document.addEventListener('mousemove', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { hideTip(); return; }
+  let d;
+  try { d = JSON.parse(t.dataset.tip); } catch { hideTip(); return; }
+  let html = '';
+  if (d.type === 'seg') {
+    const dur = d.e - d.s;
+    html = `<div class="tt"><i style="background:${colorOf(d.cat)}"></i>${esc(d.app)}</div>
+      <div class="tm">${fmtHM(d.s)} – ${fmtHM(d.e)} · ${fmtDur(dur * 60)}</div>
+      <div class="ti">${esc(d.title || '')}</div>
+      <div class="ti">含 ${d.shots != null ? d.shots : 0} 张截图 · 点击查看</div>`;
+  } else if (d.type === 'shotmark') {
+    html = `<div class="tt"><i style="background:#fff"></i>截图 · ${esc(d.time)}</div>
+      <div class="tm">${esc(d.app)}</div>
+      <div class="ti">点击查看大图与 OCR 文字</div>`;
+  } else if (d.type === 'gap') {
+    html = `<div class="tt"><i style="background:#cbd5e1"></i>未记录</div>
+      <div class="tm">${fmtHM(d.s)} – ${fmtHM(d.e)}</div>
+      <div class="ti">定时截图未运行或未采集到数据</div>`;
+  } else if (d.type === 'trend') {
+    html = `<div class="tt"><i style="background:#28559c"></i>${esc(d.label)}</div>
+      <div class="tm">${d.value > 0 ? fmtDur(d.value * 60) : '无记录'}</div>`;
+  } else if (d.type === 'heat') {
+    html = `<div class="tt"><i style="background:#28559c"></i>${esc(d.day)} ${String(d.hour).padStart(2, '0')}:00 – ${String(d.hour + 1).padStart(2, '0')}:00</div>
+      <div class="tm">${d.mins > 0 ? '累计 ' + fmtDur(d.mins * 60) : '无记录'}</div>`;
+  }
+  showTip(html, e.clientX, e.clientY);
+});
+
+// ───────────────────────── 初始化 ─────────────────────────
+document.getElementById('seg').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-range]');
+  if (!btn) return;
+  state.range = btn.dataset.range;
+  document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('active', b === btn));
+  render();
+});
+
+// 时间线点击：打点 → 打开该截图；色块 → 打开该时段全部截图
+document.getElementById('tlTrack').addEventListener('click', (e) => {
+  const mark = e.target.closest('.tl-shot');
+  if (mark) {
+    const shots = DAY.shots || [];
+    const idx = shots.findIndex(s => s.key === mark.dataset.key);
+    if (idx >= 0) openLightbox(shots, idx, '当日截图');
+    return;
+  }
+  const segEl = e.target.closest('.tl-seg');
+  if (segEl) {
+    const segIdx = Number(segEl.dataset.seg);
+    const shots = (DAY.shots || []).filter(s => s.segIndex === segIdx);
+    if (shots.length) openLightbox(shots, 0, DAY.timeline[segIdx].app + ' 时段');
+    else showToast('该时段没有截图');
+  }
+});
+
+recomputeAll();
+render();
+</script>
+</body>
+</html>

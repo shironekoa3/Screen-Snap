@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted, onActivated, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { useImageCache } from '../composables/useImageCache';
 import { useSearchStore } from '../stores/search';
+import ScreenshotLightbox from '../components/ScreenshotLightbox.vue';
 
 const searchStore = useSearchStore();
 
@@ -19,15 +20,13 @@ const screenshotsDate = ref('');
 const loadingDates = ref(true);
 const loadingImages = ref(false);
 const keyword = ref('');
-const lightboxImage = ref<string | null>(null);
-const lightboxPath = ref<string>('');
-const lightboxOcrText = ref<string>('');
-const ocrBusy = ref(false);
-const copyLabel = ref('复制');
+/** 共享灯箱当前打开的截图路径；null 表示关闭 */
+const lightboxPath = ref<string | null>(null);
+/** 网格上删除前的确认目标 */
 const confirmTarget = ref<string | null>(null);
 
-// 列表用缩略图，灯箱才按需读原图
-const { thumbs, loadFull, prefetchThumbs } = useImageCache();
+// 列表用缩略图；原图与 OCR 由共享灯箱组件按需加载
+const { thumbs, prefetchThumbs } = useImageCache();
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -62,6 +61,9 @@ const items = computed<Item[]>(() => {
   }
   return screenshots.value.map((fp) => ({ filepath: fp }));
 });
+
+/** 传给共享灯箱的路径列表（翻页与底部胶片条共用） */
+const itemPaths = computed(() => items.value.map((i) => i.filepath));
 
 /** 左侧日期列表；搜索模式带命中数量 */
 const dateEntries = computed(() => {
@@ -145,85 +147,22 @@ function onClearSearch() {
   searchStore.clearSearch();
 }
 
-async function openLightbox(filepath: string) {
+function openLightbox(filepath: string) {
   lightboxPath.value = filepath;
-  // 先用缩略图占位，原图加载完再替换，避免开灯箱时白屏
-  lightboxImage.value = thumbs[filepath] || null;
-  lightboxOcrText.value = '';
-  // Fetch image and OCR text in parallel
-  const [imageUrl, ocrText] = await Promise.all([
-    loadFull(filepath),
-    invoke<string | null>('get_ocr_text', { filepath }).catch(() => null),
-  ]);
-  // 用户可能已经翻到别的图，别把旧结果写回来
-  if (lightboxPath.value !== filepath) return;
-  lightboxImage.value = imageUrl || thumbs[filepath] || null;
-  lightboxOcrText.value = ocrText || '';
 }
 
-function closeLightbox() {
-  lightboxImage.value = null;
-  lightboxPath.value = '';
-  lightboxOcrText.value = '';
-  ocrBusy.value = false;
-  copyLabel.value = '复制';
-}
-
-/** 复制识别结果：优先 Clipboard API，失败时退回 execCommand */
-async function copyOcrText() {
-  const text = lightboxOcrText.value;
-  if (!text) return;
-
-  let ok = false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    }
-  } catch {
-    // 落到下面的兜底方案
-  }
-
-  if (!ok) {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-    } catch {
-      ok = false;
-    }
-  }
-
-  copyLabel.value = ok ? '已复制' : '复制失败';
-  setTimeout(() => {
-    copyLabel.value = '复制';
-  }, 1500);
-}
-
-/** 手动重跑识别（旧截图没有识别结果时也能补上） */
-async function reocr() {
-  const path = lightboxPath.value;
-  if (!path || ocrBusy.value) return;
-
-  ocrBusy.value = true;
-  try {
-    const text = await invoke<string>('reocr_screenshot', { filepath: path });
-    if (lightboxPath.value === path) lightboxOcrText.value = text;
-  } catch (e) {
-    console.error('重新识别失败:', e);
-  } finally {
-    ocrBusy.value = false;
-  }
-}
-
-/** 删除前先弹确认，避免误点 */
+/** 删除前先弹确认，避免误点（网格上的删除按钮） */
 function requestDelete(filepath: string) {
   confirmTarget.value = filepath;
+}
+
+/** 删除后同步清理列表与日期（灯箱内删除和网格删除共用） */
+function handleDeleted(filepath: string) {
+  screenshots.value = screenshots.value.filter((f) => f !== filepath);
+  // 搜索模式下同步从结果里移除，日期分组会跟着重算
+  searchStore.removeResult(filepath);
+  // 文件夹可能空了，重读日期列表
+  loadDates();
 }
 
 async function confirmDelete() {
@@ -232,14 +171,7 @@ async function confirmDelete() {
   if (!filepath) return;
   try {
     await invoke('delete_screenshot', { filepath });
-    screenshots.value = screenshots.value.filter((f) => f !== filepath);
-    // 搜索模式下同步从结果里移除，日期分组会跟着重算
-    searchStore.removeResult(filepath);
-    if (lightboxPath.value === filepath) {
-      closeLightbox();
-    }
-    // Reload dates in case the folder is now empty
-    loadDates();
+    handleDeleted(filepath);
   } catch (e) {
     console.error('删除失败:', e);
   }
@@ -284,45 +216,6 @@ function truncateText(text: string, maxLen: number = 80): string {
   return text.length > maxLen ? text.slice(0, maxLen) + '...' : text;
 }
 
-/** 当前预览的是这一批里的第几张（-1 表示还没打开） */
-const currentIndex = computed(() =>
-  items.value.findIndex((i) => i.filepath === lightboxPath.value)
-);
-
-function goPrev() {
-  const idx = currentIndex.value;
-  if (idx > 0) openLightbox(items.value[idx - 1].filepath);
-}
-
-function goNext() {
-  const idx = currentIndex.value;
-  if (idx >= 0 && idx < items.value.length - 1) {
-    openLightbox(items.value[idx + 1].filepath);
-  }
-}
-
-/** 在资源管理器里定位这张截图 */
-async function revealFile() {
-  if (!lightboxPath.value) return;
-  try {
-    await invoke('reveal_screenshot', { filepath: lightboxPath.value });
-  } catch (e) {
-    console.error('打开目录失败:', e);
-  }
-}
-
-// Handle keyboard shortcuts in lightbox
-function onKeydown(e: KeyboardEvent) {
-  if (!lightboxPath.value) return;
-  if (e.key === 'Escape') {
-    closeLightbox();
-  } else if (e.key === 'ArrowLeft') {
-    goPrev();
-  } else if (e.key === 'ArrowRight') {
-    goNext();
-  }
-}
-
 // 当前日期的条目变化：预取这一批缩略图
 // 注意：搜索结果变化时不要清空缩略图缓存——清空会让整个列表退回「加载中」，
 // 从搜索切回浏览时体验很差。缓存本身有上限（见 useImageCache）。
@@ -352,7 +245,6 @@ watch([selectedDate, isSearchMode], () => {
 
 onMounted(() => {
   loadDates();
-  document.addEventListener('keydown', onKeydown);
 });
 
 // App.vue 用 <keep-alive> 缓存了本页，切回来时不会重新走 onMounted。
@@ -368,7 +260,6 @@ onActivated(() => {
 });
 
 onUnmounted(() => {
-  document.removeEventListener('keydown', onKeydown);
   if (debounceTimer) clearTimeout(debounceTimer);
 });
 </script>
@@ -378,7 +269,7 @@ onUnmounted(() => {
     <!-- Page header -->
     <div class="flex items-center justify-between mb-6">
       <div>
-        <h2 class="text-2xl font-bold text-slate-800">历史记录</h2>
+        <h2 class="text-2xl font-bold text-slate-800">历史截图</h2>
         <p class="text-slate-500 text-sm mt-0.5">
           按日期浏览截图，或搜索截图中的文字
         </p>
@@ -513,7 +404,7 @@ onUnmounted(() => {
     <div v-else class="flex flex-col lg:flex-row gap-4 lg:gap-6">
       <!-- Date sidebar -->
       <div class="w-full lg:w-56 flex-shrink-0">
-        <div class="card p-4">
+        <div class="card p-4 flex flex-col lg:h-[620px]">
           <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3 px-1">
             日期列表
           </h3>
@@ -526,7 +417,7 @@ onUnmounted(() => {
             ></div>
           </div>
 
-          <div v-else class="flex lg:block gap-2 lg:gap-0 lg:space-y-1 lg:max-h-[560px] overflow-x-auto lg:overflow-x-hidden overflow-y-hidden lg:overflow-y-auto pr-1">
+          <div v-else class="flex lg:block gap-2 lg:gap-0 lg:space-y-1 lg:flex-1 lg:min-h-0 overflow-x-auto lg:overflow-x-hidden overflow-y-hidden lg:overflow-y-auto pr-1">
             <button
               v-for="entry in dateEntries"
               :key="entry.date"
@@ -552,7 +443,7 @@ onUnmounted(() => {
 
       <!-- Image grid -->
       <div class="flex-1 min-w-0">
-        <div class="card p-5 min-h-[500px]">
+        <div class="card p-5 min-h-[500px] flex flex-col lg:h-[620px]">
           <!-- Selected date header -->
           <div class="flex items-center justify-between gap-3 mb-4">
             <h3 class="text-sm font-semibold text-slate-600">
@@ -606,7 +497,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Grid -->
-          <div v-else class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div v-else class="grid grid-cols-2 lg:grid-cols-4 gap-3 max-h-[560px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto overflow-x-hidden pr-1.5 -mr-1.5">
             <div
               v-for="item in items"
               :key="item.filepath"
@@ -691,123 +582,12 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Lightbox modal -->
-    <Teleport to="body">
-      <transition name="fade">
-      <div
-        v-if="lightboxPath"
-        class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center px-4 py-14 lg:px-16"
-        @click.self="closeLightbox"
-      >
-        <!-- Close button -->
-        <button
-          class="absolute top-4 right-4 z-30 p-2.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/20 text-white backdrop-blur-sm transition-colors"
-          title="关闭 (Esc)"
-          @click="closeLightbox"
-        >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-
-        <!-- Nav buttons -->
-        <button
-          class="absolute left-4 top-1/2 -translate-y-1/2 z-20 p-3 rounded-full bg-black/55 hover:bg-black/80 border border-white/25 text-white backdrop-blur-sm shadow-lg transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-black/55"
-          :disabled="currentIndex <= 0"
-          title="上一张 (←)"
-          @click.stop="goPrev"
-        >
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-          </svg>
-        </button>
-
-        <button
-          class="absolute right-4 top-1/2 -translate-y-1/2 z-20 p-3 rounded-full bg-black/55 hover:bg-black/80 border border-white/25 text-white backdrop-blur-sm shadow-lg transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-black/55"
-          :disabled="currentIndex >= items.length - 1"
-          title="下一张 (→)"
-          @click.stop="goNext"
-        >
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-          </svg>
-        </button>
-
-        <!-- Content: image + OCR text side by side on large screens -->
-        <div class="flex flex-col lg:flex-row items-center gap-4 max-w-full max-h-full min-w-0">
-          <!-- Image -->
-          <img
-            v-if="lightboxImage"
-            :src="lightboxImage"
-            alt="预览"
-            class="max-w-full lg:max-w-[62vw] max-h-[72vh] object-contain rounded-lg shadow-2xl"
-          />
-
-          <!-- OCR text panel -->
-          <div
-            class="w-full lg:w-72 max-h-[70vh] overflow-y-auto bg-white/5 backdrop-blur-sm rounded-lg p-4 border border-white/10"
-          >
-            <div class="flex items-center justify-between gap-2 mb-3">
-              <h4 class="text-white/70 text-xs font-semibold uppercase tracking-wider">
-                识别文字
-              </h4>
-              <div class="flex items-center gap-1.5">
-                <button
-                  class="text-xs px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white/80 transition-colors disabled:opacity-40 disabled:hover:bg-white/10"
-                  :disabled="!lightboxOcrText"
-                  @click.stop="copyOcrText"
-                >
-                  {{ copyLabel }}
-                </button>
-                <button
-                  class="text-xs px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white/80 transition-colors disabled:opacity-40"
-                  :disabled="ocrBusy"
-                  @click.stop="reocr"
-                >
-                  {{ ocrBusy ? '识别中…' : '重新识别' }}
-                </button>
-              </div>
-            </div>
-
-            <p
-              v-if="lightboxOcrText"
-              class="text-white/90 text-sm leading-relaxed whitespace-pre-wrap"
-            >
-              {{ lightboxOcrText }}
-            </p>
-            <p v-else class="text-white/40 text-sm">
-              {{ ocrBusy ? '正在识别…' : '暂无识别文字，可点「重新识别」' }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Bottom info bar -->
-        <div
-          class="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-3 px-5 py-2.5 bg-black/55 backdrop-blur-sm border border-white/15 rounded-lg text-white text-sm max-w-[90vw]"
-        >
-          <span class="truncate max-w-[40vw]">{{ getFilename(lightboxPath) }}</span>
-          <span class="text-white/30">|</span>
-          <button
-            class="hover:text-primary-300 transition-colors whitespace-nowrap"
-            @click="revealFile"
-          >
-            打开目录
-          </button>
-          <span class="text-white/30">|</span>
-          <button
-            class="hover:text-red-400 transition-colors whitespace-nowrap"
-            @click="requestDelete(lightboxPath)"
-          >
-            删除
-          </button>
-          <span class="text-white/30">|</span>
-          <span class="text-white/60 whitespace-nowrap">
-            {{ currentIndex + 1 }} / {{ items.length }}
-          </span>
-        </div>
-      </div>
-      </transition>
-    </Teleport>
+    <!-- 共享截图灯箱（历史页不传窗口信息，不显示窗口信息块） -->
+    <ScreenshotLightbox
+      :items="itemPaths"
+      v-model:current="lightboxPath"
+      @deleted="handleDeleted"
+    />
 
     <!-- 删除确认 -->
     <Teleport to="body">

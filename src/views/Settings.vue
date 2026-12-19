@@ -16,6 +16,20 @@ watch(
   () => settingsStore.saveDebounced()
 );
 
+watch(
+  () => settingsStore.windowLogIntervalSecs,
+  () => settingsStore.saveDebounced()
+);
+
+const logIntervalPresets = [
+  { label: '1 秒', value: 1 },
+  { label: '2 秒', value: 2 },
+  { label: '5 秒', value: 5 },
+  { label: '10 秒', value: 10 },
+  { label: '30 秒', value: 30 },
+  { label: '1 分钟', value: 60 },
+];
+
 onMounted(() => {
   if (!settingsStore.autoStartLoaded) settingsStore.loadAutoStart();
 });
@@ -101,6 +115,32 @@ async function onToggleAutoStart(e: Event) {
             和上面的「开机自动启动」一起打开，就是开机即开始记录。
           </span>
         </span>
+      </label>
+    </section>
+
+    <!-- 使用统计 -->
+    <section class="card p-6 mt-5">
+      <h3 class="text-base font-semibold text-slate-800 mb-1">使用统计</h3>
+      <p class="text-xs text-slate-400 mb-5 leading-relaxed">
+        定时截图运行期间，按下面的间隔记录当前前台窗口的进程与标题，用于「使用统计」页面。
+        记录随「开始定时截图」启停，不需要单独开关。
+      </p>
+
+      <label class="flex items-start gap-3">
+        <span class="flex-1">
+          <span class="block text-sm text-slate-700">窗口记录间隔</span>
+          <span class="block text-xs text-slate-400 mt-1 leading-relaxed">
+            间隔越短统计越精确、日志文件越大；默认 5 秒（约 2 MB/天），1 秒约 10 MB/天。
+          </span>
+        </span>
+        <select
+          v-model.number="settingsStore.windowLogIntervalSecs"
+          class="select-field !w-32 flex-shrink-0"
+        >
+          <option v-for="p in logIntervalPresets" :key="p.value" :value="p.value">
+            {{ p.label }}
+          </option>
+        </select>
       </label>
     </section>
   </div>

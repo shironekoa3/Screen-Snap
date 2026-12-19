@@ -8,7 +8,7 @@
 全程本地运行，不联网、不上传，数据保存在程序同目录，**便携免安装**。
 
 ![控制台](doc/1.png)
-![历史记录](doc/2.png)
+![历史截图](doc/2.png)
 ![图片预览](doc/3.png)
 ![设置](doc/4.png)
 
@@ -30,6 +30,15 @@
 - **文字可读**：识别结果保留换行、去掉汉字间的多余空格（`腾 讠 丑 会 议` → `腾讠丑会议`）
 - **灯箱预览**：原图按需加载，左右翻页，支持复制文字与手动重新识别
 
+### 使用统计
+
+- **前台窗口采样**：用 Win32 API 读取前台窗口的进程名、exe 路径、PID 与标题（`OpenProcess` 失败时降级用进程快照，再不行只留标题），不依赖 OCR
+- **按天 CSV 日志**：`window_logs/YYYY-MM-DD.csv`，每次采样一行，UTF-8 带 BOM，可直接用 Excel 打开
+- **独立记录间隔**：设置页可配置（1 秒 ~ 1 分钟），记录随「开始定时截图」启停
+- **统计页面**：日 / 周 / 月切换，记录总时长、日均、截图数量、应用排行、类别占比、当日时间线、每日趋势、活跃热力图
+- **规则配置**：应用名与类别全部由 `usage_config.json` 定义，首次启动预置一批常用应用的内置规则（开发 / 浏览器 / 沟通 / 办公 / 设计 / 影音 / 游戏 / 系统工具），页面内可增删改规则与类别，也可一键恢复默认规则
+- **截图联动**：时间线色块与打点可打开共享灯箱查看当时截图与 OCR，应用排行展开可看该应用的相关截图
+
 ### 系统集成
 
 - **托盘常驻**：左键切换显示/隐藏，右键菜单可显示或退出
@@ -48,6 +57,8 @@
 | 截屏 | `screenshots` crate | 直接取 RGBA 缓冲区，零拷贝移交 |
 | 图像 | `image` crate | 编码、缩放、指纹计算 |
 | OCR | `Windows.Media.Ocr` | 系统自带 WinRT 引擎，通过 `windows` crate 调用 |
+| 窗口记录 | Win32 API（`windows` crate） | `GetForegroundWindow` + `QueryFullProcessImageNameW`，失败降级 `Toolhelp32Snapshot` |
+| 使用统计 | 直接解析 CSV | 按 mtime 缓存解析结果，不新增数据库表 |
 | 存储 | 文件系统 + SQLite（`rusqlite` bundled） | 图片落盘，OCR 文本入库 |
 | 自启 | `winreg` | 直接读写注册表，不启动 `reg.exe` 子进程 |
 | 单实例 | `tauri-plugin-single-instance` | 命名互斥量 + IPC 转发启动参数 |
@@ -97,15 +108,19 @@ npm run tauri build
 <exe 所在目录>/
 ├─ screen-snapshot.exe
 ├─ ocr.db                    # SQLite：OCR 文本索引
-├─ settings.json             # 截图间隔 / 格式 / 质量 / 行为开关
+├─ settings.json             # 截图间隔 / 格式 / 质量 / 行为开关 / 窗口记录间隔
+├─ usage_config.json         # 使用统计：应用名与类别规则（首次启动生成，含内置默认规则）
 ├─ startup-error.log         # 仅启动失败时生成
-└─ screenshots/
-   ├─ 2026-10-23/
-   │  ├─ 17-29-55-536.jpg    # 原图，毫秒级时间戳，同秒多张也不会重名
-   │  └─ ...
-   └─ .thumbs/                # 列表与预览用的缩略图缓存，可随时删除
-      └─ 2026-10-23/
-         └─ 17-29-55-536.jpg
+├─ screenshots/
+│  ├─ 2026-10-23/
+│  │  ├─ 17-29-55-536.jpg    # 原图，毫秒级时间戳，同秒多张也不会重名
+│  │  └─ ...
+│  └─ .thumbs/                # 列表与预览用的缩略图缓存，可随时删除
+│     └─ 2026-10-23/
+│        └─ 17-29-55-536.jpg
+└─ window_logs/               # 使用统计：前台窗口日志，每天一个 CSV
+   ├─ 2026-12-19.csv
+   └─ ...
 ```
 
 > **注意**：数据跟着程序走。不要对 exe 所在目录做覆盖安装或清理，
@@ -119,7 +134,8 @@ npm run tauri build
   "format": "jpg",
   "quality": 80,
   "close_to_tray": true,
-  "auto_start_capture": false
+  "auto_start_capture": false,
+  "window_log_interval_secs": 5
 }
 ```
 
@@ -130,8 +146,16 @@ npm run tauri build
 | `quality` | number | `80` | JPG 质量 1~100，PNG 忽略 |
 | `close_to_tray` | bool | `true` | 关闭窗口时收进托盘；`false` 则直接退出 |
 | `auto_start_capture` | bool | `false` | 程序启动后自动开始定时截图（延迟 3 秒） |
+| `window_log_interval_secs` | number | `5` | 使用统计的前台窗口采样间隔（秒），限制在 1 ~ 3600，随定时截图启停 |
 
 字段缺省时自动取默认值，手写配置不用写全。
+
+### window_logs 与 usage_config.json
+
+- `window_logs/YYYY-MM-DD.csv` 列为 `time,pid,process,exe_path,window_title`；每次采样一行，`time` 为 `HH:MM:SS.mmm`（本地时间）
+- 统计时每行时长 = `min(下一行时间 − 本行时间, 采样间隔 × 2)`，最后一行封顶为采样间隔 / 到 24:00 / 到当前时间；跨过睡眠、停止截屏的空白不会计入
+- `usage_config.json` 定义 `categories`（类别列表）与 `rules`（按顺序匹配、首条命中）：`match_process` 进程名精确匹配（不区分大小写）、`match_title_contains` 标题子串匹配；两者都填时为「与」关系；没有规则命中时有进程名显示进程名、类别「其他」，无进程名则「未知」。文件不存在时会写入内置的常用应用规则（119 条，含少量游戏标题兜底），之后完全以文件为准；规则抽屉里「恢复默认规则」可随时重新填入
+- 具体口径见 `doc/usage-stats-design.md`
 
 ### 数据库
 
@@ -157,11 +181,17 @@ screen-snapshot/
 │  ├─ App.vue                  无边框窗口、自定义标题栏、托盘提示
 │  ├─ views/
 │  │  ├─ Dashboard.vue         控制台：状态卡片、截图控制、最近截图
-│  │  ├─ History.vue           历史记录：日期列表 + 网格 + 灯箱 + 搜索
-│  │  └─ Settings.vue          设置：间隔/格式/质量/托盘/自启/自动记录
-│  ├─ components/Sidebar.vue   侧栏导航
-│  ├─ stores/                  Pinia：capture / settings / search
-│  ├─ composables/useImageCache.ts  缩略图与原图缓存（带容量上限）
+│  │  ├─ History.vue           历史截图：日期列表 + 网格 + 搜索
+│  │  ├─ Usage.vue             使用统计：概览/排行/类别/时间线/趋势/热力图
+│  │  └─ Settings.vue          设置：间隔/格式/质量/托盘/自启/自动记录/窗口记录间隔
+│  ├─ components/
+│  │  ├─ Sidebar.vue           侧栏导航
+│  │  ├─ ScreenshotLightbox.vue 共享灯箱（历史截图与使用统计共用，可选窗口信息）
+│  │  └─ usage/                使用统计子组件（工具栏、卡片、排行、环形图、时间线、趋势、热力图、规则抽屉）
+│  ├─ stores/                  Pinia：capture / settings / search / usage
+│  ├─ types/usage.ts           使用统计类型
+│  ├─ utils/format.ts          时长/时间格式化与类别配色
+│  ├─ composables/useImageCache.ts  缩略图与原图缓存（模块级单例，带容量上限）
 │  └─ assets/app-icon.png      界面用图标（与安装包图标同源）
 │
 └─ src-tauri/                  后端
@@ -169,6 +199,11 @@ screen-snapshot/
    ├─ src/screenshot.rs        截屏、编码、缩略图、相似度指纹
    ├─ src/ocr.rs               WinRT OCR 封装
    ├─ src/db.rs                SQLite
+   ├─ src/foreground.rs        前台窗口采样（Win32 + Toolhelp32 降级）
+   ├─ src/window_log.rs        窗口采样计时器 + 按天 CSV 写入
+   ├─ src/usage_config.rs      usage_config.json 读写、缓存与规则匹配
+   ├─ src/usage.rs             CSV 解析、时长归属、汇总/时间线/热力图/截图匹配
+   ├─ src/usage_commands.rs    使用统计 Tauri 命令
    ├─ icons/                   安装包与托盘图标（改图标从这里换）
    └─ tauri.conf.json          窗口、打包、CSP 配置
 ```
@@ -252,6 +287,9 @@ screen-snapshot/
   这类带模型文件的引擎，代价是体积和内存上涨
 - **重复判定只和上一张比**：画面在 A、B 之间来回切换时，每次切换都会各存一张
 - **历史截图不会自动清理**：需要手动删除，没有按保留天数/容量自动回收
+- **使用统计只记录前台窗口**：后台窗口不可见；需「定时截图」处于运行状态才会产生窗口日志
+- **不做空闲/锁屏检测**：键鼠无操作也照常计时；锁屏/安全桌面时前台窗口为空，记入「未知」；全部最小化到桌面时记为 `explorer.exe`
+- **提权/反作弊窗口可能只有标题**：`OpenProcess` 被拒时用进程快照兜底，仍拿不到进程名就只记录窗口标题，可用标题关键词规则归类
 
 ---
 

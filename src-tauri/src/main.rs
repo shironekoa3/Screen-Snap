@@ -1,8 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod foreground;
 mod ocr;
 mod screenshot;
+mod usage;
+mod usage_commands;
+mod usage_config;
+mod window_log;
 
 use base64::Engine;
 use chrono::Local;
@@ -39,6 +44,8 @@ struct Settings {
     close_to_tray: bool,
     /// 程序启动时自动开始定时截图
     auto_start_capture: bool,
+    /// 使用统计：前台窗口采样间隔（秒），跟随定时截图启停
+    window_log_interval_secs: u64,
 }
 
 impl Default for Settings {
@@ -49,6 +56,7 @@ impl Default for Settings {
             quality: 80,
             close_to_tray: true,
             auto_start_capture: false,
+            window_log_interval_secs: window_log::DEFAULT_INTERVAL_SECS,
         }
     }
 }
@@ -93,6 +101,14 @@ struct AppState {
     /// 上一张「已保存」截图的指纹。新的一帧和它足够像就直接跳过，不写盘也不 OCR。
     /// 手动截图和定时截图共用，保证两边的判断基准一致。
     last_fingerprint: Arc<Mutex<Option<Vec<u8>>>>,
+    /// 使用统计：前台窗口采样 + CSV 日志（跟随截屏开关启停）
+    window_logger: window_log::WindowLogger,
+    /// 使用统计：CSV 解析缓存
+    usage_store: Arc<usage::UsageStore>,
+    /// 使用统计：usage_config.json 读写与缓存
+    usage_config: Arc<usage_config::ConfigStore>,
+    /// 截图根目录（screenshots/），统计截图数量与匹配截图时用
+    screenshots_root: PathBuf,
 }
 
 impl AppState {
@@ -103,15 +119,27 @@ impl AppState {
 
         let db_path = dir.join("ocr.db");
         let database = db::Database::new(&db_path)?;
-        let close_to_tray = read_settings().close_to_tray;
+        let settings = read_settings();
+
+        let window_logger = window_log::WindowLogger::new(dir.join(window_log::LOG_DIR_NAME));
+        window_logger.set_interval(settings.window_log_interval_secs);
+
+        let usage_store = Arc::new(usage::UsageStore::new(dir.join(window_log::LOG_DIR_NAME)));
+        let usage_config = Arc::new(usage_config::ConfigStore::new(usage_config::config_path(&dir)));
+        // 首次启动写空模板；格式错误只记录在状态里，不阻塞启动
+        let _ = usage_config.load();
 
         Ok(Self {
             capture_handle: Mutex::new(None),
             capture_running: Arc::new(AtomicBool::new(false)),
             db: Arc::new(database),
             ocr_slots: Arc::new(Semaphore::new(OCR_CONCURRENCY)),
-            close_to_tray: Arc::new(AtomicBool::new(close_to_tray)),
+            close_to_tray: Arc::new(AtomicBool::new(settings.close_to_tray)),
             last_fingerprint: Arc::new(Mutex::new(None)),
+            window_logger,
+            usage_store,
+            usage_config,
+            screenshots_root: dir.join("screenshots"),
         })
     }
 }
@@ -487,6 +515,9 @@ fn start_capture_loop(
 
     *state.capture_handle.lock().unwrap() = Some(handle);
 
+    // 窗口记录跟随截屏开关：定时截图跑起来就开始采样
+    state.window_logger.start();
+
     Ok(())
 }
 
@@ -522,6 +553,7 @@ async fn start_capture(
 #[tauri::command]
 async fn stop_capture(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.capture_running.store(false, Ordering::SeqCst);
+    state.window_logger.stop();
 
     if let Some(handle) = state.capture_handle.lock().unwrap().take() {
         handle.abort();
@@ -537,7 +569,7 @@ async fn get_capture_status(state: tauri::State<'_, AppState>) -> Result<bool, S
 
 /// 只接受真实存在的 `YYYY-MM-DD` 日期目录名。
 /// 前端传入的日期会直接拼进路径，不校验的话 `../..` 可以列出 screenshots 之外的目录。
-fn is_valid_date_dir(name: &str) -> bool {
+pub(crate) fn is_valid_date_dir(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
@@ -768,6 +800,10 @@ async fn save_settings(
     state
         .close_to_tray
         .store(settings.close_to_tray, Ordering::SeqCst);
+    // 采样间隔同样写内存原子值，计时器下一拍生效（setter 内部 clamp）
+    state
+        .window_logger
+        .set_interval(settings.window_log_interval_secs);
     Ok(())
 }
 
@@ -1009,6 +1045,14 @@ fn main() {
             get_autostart,
             set_autostart_enabled,
             get_storage_info,
+            usage_commands::get_usage_summary,
+            usage_commands::get_usage_timeline,
+            usage_commands::get_usage_heatmap,
+            usage_commands::get_usage_shots,
+            usage_commands::get_usage_config,
+            usage_commands::get_builtin_usage_config,
+            usage_commands::save_usage_config,
+            usage_commands::get_usage_status,
         ])
         .run(tauri::generate_context!())
         .expect("启动应用失败");

@@ -7,6 +7,8 @@ export interface Settings {
   quality: number;
   close_to_tray: boolean;
   auto_start_capture: boolean;
+  /** 使用统计：前台窗口采样间隔（秒） */
+  window_log_interval_secs: number;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -20,6 +22,8 @@ export const useSettingsStore = defineStore('settings', {
     closeToTray: true,
     /** 程序启动时自动开始定时截图 */
     autoStartCapture: false,
+    /** 使用统计：窗口记录间隔（秒） */
+    windowLogIntervalSecs: 5,
     /** 开机自启，以注册表为准 */
     autoStart: false,
     autoStartLoaded: false,
@@ -38,6 +42,7 @@ export const useSettingsStore = defineStore('settings', {
         this.quality = s.quality;
         this.closeToTray = s.close_to_tray;
         this.autoStartCapture = s.auto_start_capture;
+        this.windowLogIntervalSecs = s.window_log_interval_secs ?? 5;
         this.loaded = true;
       } catch (e) {
         console.error('加载设置失败:', e);
@@ -55,6 +60,7 @@ export const useSettingsStore = defineStore('settings', {
             quality: this.quality,
             close_to_tray: this.closeToTray,
             auto_start_capture: this.autoStartCapture,
+            window_log_interval_secs: this.windowLogIntervalSecs,
           },
         });
       } catch (e) {
