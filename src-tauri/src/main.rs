@@ -535,8 +535,29 @@ async fn get_capture_status(state: tauri::State<'_, AppState>) -> Result<bool, S
     Ok(state.capture_running.load(Ordering::SeqCst))
 }
 
+/// 只接受真实存在的 `YYYY-MM-DD` 日期目录名。
+/// 前端传入的日期会直接拼进路径，不校验的话 `../..` 可以列出 screenshots 之外的目录。
+fn is_valid_date_dir(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let digits_ok = bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    if !digits_ok {
+        return false;
+    }
+    // 排除 2026-13-45 这类格式对但不存在的日期
+    chrono::NaiveDate::parse_from_str(name, "%Y-%m-%d").is_ok()
+}
+
 #[tauri::command]
 async fn get_screenshots_by_date(date: String) -> Result<Vec<String>, String> {
+    if !is_valid_date_dir(&date) {
+        return Err(format!("无效的日期: {}", date));
+    }
     let dir = screenshots_dir().join(&date);
     if !dir.exists() {
         return Ok(vec![]);
@@ -570,11 +591,8 @@ async fn get_dates_with_screenshots() -> Result<Vec<String>, String> {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
-            // Validate date format YYYY-MM-DD（.thumbs 这类目录会被过滤掉）
-            if name.len() == 10
-                && name.chars().nth(4) == Some('-')
-                && name.chars().nth(7) == Some('-')
-            {
+            // 只认 YYYY-MM-DD 日期目录（.thumbs 这类目录会被过滤掉）
+            if is_valid_date_dir(&name) {
                 dates.push(name);
             }
         }
@@ -594,12 +612,7 @@ fn latest_screenshot_path() -> Option<PathBuf> {
         .filter(|p| {
             p.is_dir()
                 && p.file_name()
-                    .map(|n| {
-                        let s = n.to_string_lossy();
-                        s.len() == 10
-                            && s.chars().nth(4) == Some('-')
-                            && s.chars().nth(7) == Some('-')
-                    })
+                    .map(|n| is_valid_date_dir(&n.to_string_lossy()))
                     .unwrap_or(false)
         })
         .collect();

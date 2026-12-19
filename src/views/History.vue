@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, onActivated, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { useImageCache } from '../composables/useImageCache';
 import { useSearchStore } from '../stores/search';
@@ -84,7 +84,8 @@ const searchEmpty = computed(
 );
 
 async function loadDates() {
-  loadingDates.value = true;
+  // 已有日期列表时静默刷新，避免切回页面或手动刷新时闪一下骨架屏
+  if (dates.value.length === 0) loadingDates.value = true;
   try {
     dates.value = await invoke<string[]>('get_dates_with_screenshots');
   } catch (e) {
@@ -104,7 +105,9 @@ async function loadScreenshots(force = false) {
   // 这一天已经读过就不重读：从搜索切回浏览时不会闪一下「加载中」
   if (!force && screenshotsDate.value === date) return;
 
-  loadingImages.value = true;
+  // 同一日期的后台刷新保留现有网格，只有切换到新日期才显示骨架屏
+  const showSkeleton = screenshotsDate.value !== date;
+  if (showSkeleton) loadingImages.value = true;
   try {
     const files = await invoke<string[]>('get_screenshots_by_date', { date });
     // 期间用户可能又切了日期，丢弃过期结果
@@ -116,7 +119,7 @@ async function loadScreenshots(force = false) {
     screenshots.value = [];
     screenshotsDate.value = '';
   } finally {
-    loadingImages.value = false;
+    if (showSkeleton) loadingImages.value = false;
   }
 }
 
@@ -350,6 +353,18 @@ watch([selectedDate, isSearchMode], () => {
 onMounted(() => {
   loadDates();
   document.addEventListener('keydown', onKeydown);
+});
+
+// App.vue 用 <keep-alive> 缓存了本页，切回来时不会重新走 onMounted。
+// 首次挂载也会触发一次 onActivated（此时 onMounted 已经加载过），用标志跳过；
+// 之后每次切回本页都刷新日期和当前列表，把离开期间新截的图带出来。
+let activatedOnce = false;
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true;
+    return;
+  }
+  refresh();
 });
 
 onUnmounted(() => {
