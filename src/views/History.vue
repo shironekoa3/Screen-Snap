@@ -497,7 +497,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Grid -->
-          <div v-else class="grid grid-cols-2 lg:grid-cols-4 gap-3 max-h-[560px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto overflow-x-hidden pr-1.5 -mr-1.5">
+          <div v-else class="grid grid-cols-2 lg:grid-cols-4 content-start gap-3 max-h-[560px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto overflow-x-hidden pr-1.5 -mr-1.5">
             <div
               v-for="item in items"
               :key="item.filepath"

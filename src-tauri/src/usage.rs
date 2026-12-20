@@ -104,6 +104,12 @@ pub fn parse_csv_line(line: &str) -> Option<Vec<String>> {
     Some(fields)
 }
 
+/// 该行除时间外没有任何信息（进程与窗口标题均为空）：不参与任何统计，
+/// 但仍保留在样本序列中作为相邻行的时间边界（与排除列表行一致）。
+fn is_blank_sample(sample: &Sample) -> bool {
+    sample.process.trim().is_empty() && sample.title.trim().is_empty()
+}
+
 /// 解析一整天的 CSV 文本：跳过表头、空行、列数不足或时间非法的行。
 pub fn parse_day_csv(content: &str) -> Vec<Sample> {
     let mut samples = Vec::new();
@@ -445,6 +451,10 @@ pub fn summarize(
             if ms == 0 {
                 continue;
             }
+            // 除时间外没有任何信息的空行：不计入时长，也不进入任何统计
+            if is_blank_sample(sample) {
+                continue;
+            }
             // 排除列表命中的行：不计入时长，也不进入任何统计
             if usage_config::is_excluded(config, &sample.process, &sample.title) {
                 continue;
@@ -567,7 +577,7 @@ pub fn build_timeline(
         if ms == 0 {
             continue;
         }
-        if usage_config::is_excluded(config, &sample.process, &sample.title) {
+        if is_blank_sample(sample) || usage_config::is_excluded(config, &sample.process, &sample.title) {
             continue;
         }
         let end_ms = ((sample.time_ms as u64 + ms).min(MS_PER_DAY)) as u32;
@@ -631,7 +641,7 @@ pub fn build_heatmap(
             if ms == 0 {
                 continue;
             }
-            if usage_config::is_excluded(config, &sample.process, &sample.title) {
+            if is_blank_sample(sample) || usage_config::is_excluded(config, &sample.process, &sample.title) {
                 continue;
             }
             let hour = ((sample.time_ms / 3_600_000) as usize).min(23);
@@ -705,9 +715,11 @@ pub fn collect_shots(
             let (process, title) = matched
                 .map(|s| (s.process.clone(), s.title.clone()))
                 .unwrap_or_default();
-            // 匹配到被排除的窗口时，这张截图也不进入统计
-            if matched.is_some() && usage_config::is_excluded(config, &process, &title) {
-                continue;
+            // 匹配到空行（除时间外无信息）或被排除的窗口时，这张截图也不进入统计
+            if let Some(s) = matched {
+                if is_blank_sample(s) || usage_config::is_excluded(config, &process, &title) {
+                    continue;
+                }
             }
             let resolved = usage_config::resolve(config, &process, &title);
             if let Some(filter) = app_filter {
@@ -829,7 +841,7 @@ broken line\n\
     }
 
     #[test]
-    fn summarize_maps_rules_and_unknown() {
+    fn summarize_maps_rules_and_unmatched_process() {
         let dir = std::env::temp_dir().join(format!("ss-usage-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -838,9 +850,7 @@ broken line\n\
 09:00:05.000,1,Code.exe,C:\\Code.exe,foreground.rs - VS Code\n\
 09:00:10.000,2,chrome.exe,C:\\chrome.exe,GitHub - PR\n\
 09:00:15.000,2,chrome.exe,C:\\chrome.exe,GitHub - PR\n\
-09:00:20.000,3,,,, \n";
-        // 最后一行实际为 5 列：09:00:20 空进程
-        let csv = csv.replace("09:00:20.000,3,,,, \n", "09:00:20.000,3,,,\n");
+09:00:20.000,3,foo.exe,C:\\foo.exe,Foo Window\n";
         fs::write(dir.join("2026-12-19.csv"), csv).unwrap();
 
         let config = UsageConfig {
@@ -874,8 +884,82 @@ broken line\n\
         assert_eq!(vscode.seconds, 10.0);
         let github = sum.by_app.iter().find(|a| a.app == "GitHub").unwrap();
         assert_eq!(github.seconds, 10.0);
-        assert!((sum.unknown_secs - 5.0).abs() < 0.001);
+        // 未命中规则的进程：应用名用进程名本身，类别落入「其他」
+        let foo = sum.by_app.iter().find(|a| a.app == "foo.exe").unwrap();
+        assert_eq!(foo.seconds, 5.0);
+        assert_eq!(foo.category, "其他");
+        assert_eq!(sum.unknown_secs, 0.0);
         assert_eq!(sum.by_category.iter().find(|c| c.category == "开发").unwrap().seconds, 20.0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blank_rows_not_counted_but_keep_time_boundary() {
+        let dir = std::env::temp_dir().join(format!("ss-usage-blank-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("2026-12-19")).unwrap();
+        let csv = "\u{feff}time,pid,process,exe_path,window_title\n\
+09:00:00.000,,Code.exe,,main.rs - VS Code\n\
+09:00:05.000,,Code.exe,,main.rs - VS Code\n\
+09:00:10.000,,,,\n\
+09:00:15.000,,,,\n\
+09:00:20.000,,chrome.exe,,GitHub - PR\n\
+09:00:25.000,,chrome.exe,,GitHub - PR\n";
+        fs::write(dir.join("2026-12-19.csv"), csv).unwrap();
+        // 截图：09:00:03 命中 Code.exe；09:00:12 命中空行（应被跳过）；09:00:27 命中 chrome.exe
+        for f in ["09-00-03-000.jpg", "09-00-12-000.jpg", "09-00-27-000.jpg"] {
+            fs::write(dir.join("2026-12-19").join(f), b"x").unwrap();
+        }
+
+        let rule = |proc: &str, app: &str, cat: &str| UsageRule {
+            match_process: proc.into(),
+            match_title_contains: "".into(),
+            app_name: app.into(),
+            category: cat.into(),
+        };
+        let config = UsageConfig {
+            categories: vec!["开发".into(), "浏览器".into(), "其他".into()],
+            rules: vec![
+                rule("Code.exe", "VS Code", "开发"),
+                rule("chrome.exe", "Google Chrome", "浏览器"),
+            ],
+            exclude_rules: Vec::new(),
+        };
+        let store = UsageStore::new(dir.clone());
+        let anchor = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let now = Local::now();
+
+        // 汇总：空行不计时长、不计行数，也不产生「未知」；前后两行仍只算到空行时刻（各 5s）
+        let sum = summarize(&store, &config, RangeKind::Day, anchor, 5, now, &dir);
+        assert_eq!(sum.days, 1);
+        assert_eq!(sum.row_count, 4);
+        assert!((sum.total_secs - 20.0).abs() < 0.001);
+        assert_eq!(sum.unknown_secs, 0.0);
+        assert!(sum.by_category.iter().all(|c| c.category != "未知"));
+        assert_eq!(sum.by_app.iter().find(|a| a.app == "VS Code").unwrap().seconds, 10.0);
+        assert_eq!(sum.by_app.iter().find(|a| a.app == "Google Chrome").unwrap().seconds, 10.0);
+        assert_eq!(sum.by_app.len(), 2);
+
+        // 时间线：空行处断开，不出现未知段
+        let segs = build_timeline(&store, &config, "2026-12-19", 5, now);
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].app, "VS Code");
+        assert_eq!(segs[0].start_ms, parse_time_ms("09:00:00.000").unwrap());
+        assert_eq!(segs[0].end_ms, parse_time_ms("09:00:10.000").unwrap());
+        assert_eq!(segs[1].app, "Google Chrome");
+        assert_eq!(segs[1].start_ms, parse_time_ms("09:00:20.000").unwrap());
+        assert_eq!(segs[1].end_ms, parse_time_ms("09:00:30.000").unwrap());
+
+        // 热力图：只累计 20 秒
+        let grid = build_heatmap(&store, &config, RangeKind::Day, anchor, 5, now);
+        let wd = anchor.weekday().num_days_from_monday() as usize;
+        assert!((grid[wd][9] - 20.0).abs() < 0.001);
+
+        // 截图匹配：匹配到空行的截图一并跳过
+        let shots = collect_shots(&store, &config, &dir, RangeKind::Day, anchor, 5, None);
+        let apps: Vec<&str> = shots.iter().map(|s| s.app.as_str()).collect();
+        assert_eq!(apps, vec!["VS Code", "Google Chrome"]);
 
         let _ = fs::remove_dir_all(&dir);
     }

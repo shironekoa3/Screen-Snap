@@ -88,3 +88,9 @@ export function categoryColor(category: string): string {
   }
   return FALLBACK_PALETTE[hash % FALLBACK_PALETTE.length];
 }
+
+/** 类别标签（小药丸）配色：类别色文字 + 同色 10% 淡底 */
+export function categoryTagStyle(category: string): { color: string; backgroundColor: string } {
+  const c = categoryColor(category);
+  return { color: c, backgroundColor: `${c}1a` };
+}

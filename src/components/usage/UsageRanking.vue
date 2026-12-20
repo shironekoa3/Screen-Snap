@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { AppUsage, UsageRange, UsageShot } from '../../types/usage';
 import { useUsageStore } from '../../stores/usage';
 import { useImageCache } from '../../composables/useImageCache';
-import { categoryColor, formatDuration } from '../../utils/format';
+import { categoryColor, categoryTagStyle, formatDuration } from '../../utils/format';
 
 const props = defineProps<{
   apps: AppUsage[];
@@ -108,7 +108,10 @@ watch(
               <span class="text-[11px] text-slate-400 truncate hidden sm:inline">
                 {{ a.process || '进程名不可用' }}
               </span>
-              <span class="text-[10.5px] text-slate-500 bg-slate-100 px-1.5 py-px rounded flex-shrink-0">
+              <span
+                class="text-[10.5px] font-medium px-1.5 py-px rounded flex-shrink-0"
+                :style="categoryTagStyle(a.category)"
+              >
                 {{ a.category }}
               </span>
               <span class="ml-auto text-[12.5px] font-semibold text-slate-700 tabular-nums whitespace-nowrap">
